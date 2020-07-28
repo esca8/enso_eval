@@ -53,6 +53,8 @@ def get_ssh_client(host, nb_retries=0, retry_interval=1):
         try:
             client.connect(**cfg)
             break
+        except KeyboardInterrupt as e:
+            raise e
         except:
             time.sleep(retry_interval)
             continue
@@ -89,20 +91,24 @@ def watch_command(command, stop_condition=None, keyboard_interrupt=None,
     if timeout is not None:
         deadline = time.time() + timeout
 
+    output = ''
+
     try:
         while not stop_condition():
             time.sleep(0.01)
 
             if command.recv_ready():
                 data = command.recv(512)
-
-                sys.stdout.write(data.decode('utf-8'))
+                decoded_data = data.decode('utf-8')
+                output += decoded_data
+                sys.stdout.write(decoded_data)
                 sys.stdout.flush()
 
             if command.recv_stderr_ready():
                 data = command.recv_stderr(512)
-
-                sys.stderr.write(data.decode('utf-8'))
+                decoded_data = data.decode('utf-8')
+                output += decoded_data
+                sys.stderr.write(decoded_data)
                 sys.stderr.flush()
 
             if (timeout is not None) and (time.time() > deadline):
@@ -113,16 +119,26 @@ def watch_command(command, stop_condition=None, keyboard_interrupt=None,
         keyboard_interrupt()
         raise
 
+    return output
+
 
 def setup_fpga(server, nb_cores, buf_size):
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     ssh_client = get_ssh_client(server)
 
-    app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
-
-    # TODO(sadok) check output to make sure it succeeded
+    retries = 0
+    while True:
+        app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
+        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+        status = app.recv_exit_status()
+        if status == 0:
+            break
+        print('failed to load bitstream, retrying')
+        retries += 1
+        if retries > 5:
+            print(f'Failed to load bitstream {retries} times')
+            sys.exit(2)
 
     app = remote_command(ssh_client, 'sudo reboot')
     watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
@@ -143,8 +159,20 @@ def setup_fpga(server, nb_cores, buf_size):
 
     # TODO(sadok) automatically check regs and stats to ensure they are clean
 
+    app.send('source path.tcl\n')
+    output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                           timeout=2)
+    lines = output.split('\n')
+    lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
+
+    if len(lines) != 1:
+        print('Can\'t determine device')
+        sys.exit(3)
+
+    device = lines[0].split(':')[0]
+
     commands = [
-        'source path.tcl',
+        f'set_jtag {device}',
         'get_top_stats',
         f'set_buf_size {buf_size}',
         f'set_core_num {nb_cores}',

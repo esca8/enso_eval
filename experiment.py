@@ -134,11 +134,13 @@ def setup_fpga(server, nb_cores, buf_size):
         status = app.recv_exit_status()
         if status == 0:
             break
-        print('failed to load bitstream, retrying')
+
         retries += 1
-        if retries > 5:
+        if retries >= 5:
             print(f'Failed to load bitstream {retries} times')
             sys.exit(2)
+
+        print('failed to load bitstream, retrying')
 
     app = remote_command(ssh_client, 'sudo reboot')
     watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
@@ -154,20 +156,32 @@ def setup_fpga(server, nb_cores, buf_size):
     app.send('\x03')  # Exit console
     time.sleep(1)
 
-    app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'), timeout=10)
+    retries = 0
+    while True:
+        app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
+        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                      timeout=10)
 
-    # TODO(sadok) automatically check regs and stats to ensure they are clean
+        # TODO(sadok) check regs and stats to ensure they are clean
 
-    app.send('source path.tcl\n')
-    output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                           timeout=2)
-    lines = output.split('\n')
-    lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
+        app.send('source path.tcl\n')
+        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                               timeout=2)
+        lines = output.split('\n')
+        lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
 
-    if len(lines) != 1:
-        print('Can\'t determine device')
-        sys.exit(3)
+        if len(lines) == 1:
+            break
+
+        app.send('\x03')
+
+        retries += 1
+        if retries >= 5:
+            print(f'Failed to determine device {retries} times')
+            sys.exit(3)
+
+        print('Can\'t determine device, retrying')
+        time.sleep(1)
 
     device = lines[0].split(':')[0]
 

@@ -161,7 +161,32 @@ def launch_console(ssh_client, max_retries=5):
     return app
 
 
-def setup_fpga(server, nb_cores, buf_size):
+def power_cycle(main_server, main_server_outlet_ip, aux_machine):
+    main_server_ssh = get_ssh_client(main_server)
+    aux_machine_ssh = get_ssh_client(aux_machine)
+
+    app = remote_command(main_server_ssh, 'sudo poweroff')
+    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    main_server_ssh.close()
+
+    print('Waiting for server to power off')
+    time.sleep(30)
+
+    app = remote_command(
+        aux_machine_ssh,
+        f'tplink-smarthome-api setPowerState {main_server_outlet_ip} false'
+    )
+    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    time.sleep(5)
+    app = remote_command(
+        aux_machine_ssh,
+        f'tplink-smarthome-api setPowerState {main_server_outlet_ip} true'
+    )
+    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    aux_machine_ssh.close()
+
+
+def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine):
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     ssh_client = get_ssh_client(server)
@@ -169,10 +194,15 @@ def setup_fpga(server, nb_cores, buf_size):
     retries = 0
     while True:
         app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
-        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
         status = app.recv_exit_status()
         if status == 0:
             break
+
+        if 'Synchronization failed' in output:
+            print('Synchronization failed, power cycling...')
+            power_cycle(server, server_outlet_ip, aux_machine)
+            ssh_client = get_ssh_client(server, nb_retries=100)
 
         retries += 1
         if retries >= 5:
@@ -321,14 +351,14 @@ def main():
         nb_cores = int(sys.argv[2])
         buf_size = int(sys.argv[3])
 
-        setup_fpga(server, nb_cores, buf_size)
+        setup_fpga(server, '192.168.1.5', nb_cores, buf_size, 'pktgen')
         sys.exit(0)
 
     pktgen = sys.argv[2]
     nb_cores = int(sys.argv[3])
     buf_size = int(sys.argv[4])
 
-    setup_fpga(server, nb_cores, buf_size)
+    setup_fpga(server, '192.168.1.5', nb_cores, buf_size, pktgen)
 
     rate, pps, bps = run_experiment(server, pktgen, 1518)
     print('rate:', rate, pps, bps)

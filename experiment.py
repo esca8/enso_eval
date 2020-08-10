@@ -9,9 +9,12 @@ import time
 import paramiko
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
+PKTGEN_PATH = '/home/zzhao1/dpdk/pktgen-dpdk-pktgen-3.4.9-bak'
+RESULTS_PATH = '.'
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
 RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
+RUN_PKTGEN_CMD = f'{EVAL_PATH}/helper_scripts/run_pktgen.sh'
 SETUP_SW_CMD = f'{EVAL_PATH}/helper_scripts/setup_sw.sh'
 
 
@@ -122,6 +125,42 @@ def watch_command(command, stop_condition=None, keyboard_interrupt=None,
     return output
 
 
+def launch_console(ssh_client, max_retries=5):
+    retries = 0
+    while True:
+        app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
+        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                      timeout=10)
+
+        # TODO(sadok) check regs and stats to ensure they are clean
+
+        app.send('source path.tcl\n')
+        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                               timeout=2)
+        lines = output.split('\n')
+        lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
+
+        if len(lines) == 1:
+            break
+
+        app.send('\x03')
+
+        retries += 1
+        if retries >= max_retries:
+            print(f'Failed to determine device {retries} times')
+            sys.exit(3)
+
+        print('Can\'t determine device, retrying')
+        time.sleep(1)
+
+    device = lines[0].split(':')[0]
+
+    app.send(f'set_jtag {device}\n')
+    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'), timeout=1)
+
+    return app
+
+
 def setup_fpga(server, nb_cores, buf_size):
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
@@ -150,46 +189,12 @@ def setup_fpga(server, nb_cores, buf_size):
 
     ssh_client = get_ssh_client(server, nb_retries=100)
 
-    # HACK the first time we run the console it fails, so we exit and run again
-    app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'), timeout=10)
-    app.send('\x03')  # Exit console
-    time.sleep(1)
-
-    retries = 0
-    while True:
-        app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
-        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                      timeout=10)
-
-        # TODO(sadok) check regs and stats to ensure they are clean
-
-        app.send('source path.tcl\n')
-        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                               timeout=2)
-        lines = output.split('\n')
-        lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
-
-        if len(lines) == 1:
-            break
-
-        app.send('\x03')
-
-        retries += 1
-        if retries >= 5:
-            print(f'Failed to determine device {retries} times')
-            sys.exit(3)
-
-        print('Can\'t determine device, retrying')
-        time.sleep(1)
-
-    device = lines[0].split(':')[0]
+    app = launch_console(ssh_client)
 
     commands = [
-        f'set_jtag {device}',
         'get_top_stats',
-        f'set_buf_size {buf_size}',
         f'set_core_num {nb_cores}',
+        f'set_buf_size {buf_size}',
         'read_pcie',
     ]
 
@@ -207,59 +212,126 @@ def setup_fpga(server, nb_cores, buf_size):
     ssh_client.close()
 
 
-def run_experiment(app_command, app_server, pktgen_command, pktgen_server):
+def get_fpga_stats(console):
+    console.send('get_top_stats\n')
+    output = watch_command(console,
+                           keyboard_interrupt=lambda: console.send('\x03'),
+                           timeout=1)
+
+    lines = output.split('\n')
+
+    stats = {}
+    for line in lines:
+        if ':' in line:
+            key, value = line.split(':')
+            if key.startswith('\x1b[?1l\x1b>\x1b[?2004l'):
+                key = key.split('\x1b[?1l\x1b>\x1b[?2004l')[1]
+            stats[key] = int(value)
+
+    return stats
+
+
+def get_pktgen_command(rate, pkt_size, duration):
+    return f'{RUN_PKTGEN_CMD} {PKTGEN_PATH} {rate} {pkt_size} {duration}'
+
+
+def run_experiment(app_server, pktgen_server, pkt_size, duration=2000):
     """Runs an experiment using a packet generator and an application.
 
+    duration: duration that pktgen will send packets (in ms)
+    Return: rate from 0 to 100 of zero loss throughput.
     The experiment ends when the packet generator process exits. Therefore the
     packet generator should be programmed to exit at some point, otherwise the
     experiment will never finish.
     """
+
+    app_command = '/home/sadok/app.sh'
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     pktgen_ssh_client = get_ssh_client(pktgen_server)
     app_ssh_client = get_ssh_client(app_server)
 
+    console = launch_console(app_ssh_client)
+
     app = remote_command(app_ssh_client, app_command, pty=True)
 
-    time.sleep(5)  # ensure that app has started
+    # TODO(sadok) may try multiple times to get more data points
 
-    pktgen = remote_command(pktgen_ssh_client, pktgen_command, pty=True)
+    # determine zero loss throughput
+    rate = 1
+    pps = 0
+    bps = 0
+    while rate <= 100:
+        print('Trying rate:', rate)
 
-    # output_process = pktgen
-    output_process = app
+        time.sleep(5)  # ensure that app has started
 
-    try:
+        pktgen_command = get_pktgen_command(rate, pkt_size, duration)
+        pktgen = remote_command(pktgen_ssh_client, pktgen_command, pty=True)
+
+        # output_process = pktgen
+        output_process = app
+
         watch_command(output_process, stop_condition=pktgen.exit_status_ready,
                       keyboard_interrupt=pktgen.close)
-    finally:
-        app.send('\x03')  # Ctrl+C
+
         time.sleep(1)
-        try:
-            app.close()
-        except paramiko.ssh_exception.ProxyCommandFailure:  # paramiko bug
-            pass
 
-        app_ssh_client.close()
+        stats = get_fpga_stats(console)
+        if stats['IN_PKT'] != stats['DMA_PKT']:
+            # packets were dropped by the FPGA
+            break
 
-        pktgen_ssh_client.close()
+        download_file(pktgen_server, f'{PKTGEN_PATH}/pps{pkt_size}.txt',
+                      RESULTS_PATH)
+        download_file(pktgen_server, f'{PKTGEN_PATH}/bps{pkt_size}.txt',
+                      RESULTS_PATH)
+
+        with open(f'pps{pkt_size}.txt') as f:
+            pps = float(f.read())
+
+        with open(f'bps{pkt_size}.txt') as f:
+            bps = float(f.read())
+
+        rate += 1
+
+    rate -= 1
+
+    app.send('\x03')  # Exit app
+    console.send('\x03')  # Exit console
+
+    app_ssh_client.close()
+    pktgen_ssh_client.close()
+
+    return rate, pps, bps
 
 
 def main():
-    if (len(sys.argv) != 4):
-        sys.stderr.write(f'usage: {sys.argv[0]} <server> <nb cores> <buf size>'
-                         '\n')
+    if not (4 <= len(sys.argv) <= 5):
+        sys.stderr.write(
+            f'usage: {sys.argv[0]} <server> [pktgen] <nb cores> <buf size>\n'
+        )
         sys.exit(1)
 
     server = sys.argv[1]
-    nb_cores = int(sys.argv[2])
-    buf_size = int(sys.argv[3])
+
+    # if pktgen is not specified we only run the setup
+    if len(sys.argv) == 4:
+        nb_cores = int(sys.argv[2])
+        buf_size = int(sys.argv[3])
+
+        setup_fpga(server, nb_cores, buf_size)
+        sys.exit(0)
+
+    pktgen = sys.argv[2]
+    nb_cores = int(sys.argv[3])
+    buf_size = int(sys.argv[4])
 
     setup_fpga(server, nb_cores, buf_size)
 
-    # TODO(sadok) write a pktgen script to measure zero-loss throughput to use
-    # here
-    # run_experiment()
+    rate, pps, bps = run_experiment(server, pktgen, 1518)
+    print('rate:', rate, pps, bps)
 
 
 if __name__ == "__main__":

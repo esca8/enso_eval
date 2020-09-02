@@ -125,14 +125,12 @@ def watch_command(command, stop_condition=None, keyboard_interrupt=None,
     return output
 
 
-def launch_console(ssh_client, max_retries=5):
+def launch_console(ssh_client, max_retries=5, ensure_clean=False):
     retries = 0
     while True:
         app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
         watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
                       timeout=10)
-
-        # TODO(sadok) check regs and stats to ensure they are clean
 
         app.send('source path.tcl\n')
         output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
@@ -157,6 +155,18 @@ def launch_console(ssh_client, max_retries=5):
 
     app.send(f'set_jtag {device}\n')
     watch_command(app, keyboard_interrupt=lambda: app.send('\x03'), timeout=1)
+
+    # make sure registers are zeroed
+    if ensure_clean:
+        app.send('read_pcie\n')
+        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+                               timeout=1)
+        lines = [ln for ln in output.split('\n') if ' : 0x' in ln]
+        for ln in lines:
+            reg_value = ln.split(' : ')[1]
+            if int(reg_value, 16) != 0:
+                print(reg_value)
+                return None
 
     return app
 
@@ -193,33 +203,38 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine):
 
     retries = 0
     while True:
-        app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
-        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
-        status = app.recv_exit_status()
-        if status == 0:
+        while True:
+            app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
+            output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+            status = app.recv_exit_status()
+            if status == 0:
+                break
+
+            if 'Synchronization failed' in output:
+                print('Synchronization failed, power cycling...')
+                power_cycle(server, server_outlet_ip, aux_machine)
+                ssh_client = get_ssh_client(server, nb_retries=100)
+
+            retries += 1
+            if retries >= 5:
+                print(f'Failed to load bitstream {retries} times')
+                sys.exit(2)
+
+            print('failed to load bitstream, retrying')
+
+        app = remote_command(ssh_client, 'sudo reboot')
+        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+        ssh_client.close()
+
+        time.sleep(2)
+
+        ssh_client = get_ssh_client(server, nb_retries=100)
+
+        app = launch_console(ssh_client, ensure_clean=True)
+        if app is not None:
             break
 
-        if 'Synchronization failed' in output:
-            print('Synchronization failed, power cycling...')
-            power_cycle(server, server_outlet_ip, aux_machine)
-            ssh_client = get_ssh_client(server, nb_retries=100)
-
-        retries += 1
-        if retries >= 5:
-            print(f'Failed to load bitstream {retries} times')
-            sys.exit(2)
-
-        print('failed to load bitstream, retrying')
-
-    app = remote_command(ssh_client, 'sudo reboot')
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
-    ssh_client.close()
-
-    time.sleep(2)
-
-    ssh_client = get_ssh_client(server, nb_retries=100)
-
-    app = launch_console(ssh_client)
+        print('Registers are not zeroed, reloading bitstream')
 
     commands = [
         'get_top_stats',

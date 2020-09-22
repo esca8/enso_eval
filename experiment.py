@@ -379,7 +379,8 @@ def main():
         nb_cores = int(sys.argv[2])
         buf_size = int(sys.argv[3])
 
-        setup_fpga(server, '192.168.1.5', nb_cores, buf_size, 'pktgen')
+        setup_fpga(server, '192.168.1.5', nb_cores, buf_size, 'pktgen',
+                   force=force)
         sys.exit(0)
 
     pktgen = sys.argv[2]

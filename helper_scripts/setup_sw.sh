@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# exit when error occurs
+set -e
+
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 cd $SCRIPT_DIR
 source env.sh

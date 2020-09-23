@@ -17,6 +17,17 @@ RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
 RUN_PKTGEN_CMD = f'{EVAL_PATH}/helper_scripts/run_pktgen.sh'
 SETUP_SW_CMD = f'{EVAL_PATH}/helper_scripts/setup_sw.sh'
 
+# from here: https://stackoverflow.com/a/287944/2027390
+class bcolors:
+    HEADER = '\033[95m'
+    OKBLUE = '\033[94m'
+    OKGREEN = '\033[92m'
+    WARNING = '\033[93m'
+    FAIL = '\033[91m'
+    ENDC = '\033[0m'
+    BOLD = '\033[1m'
+    UNDERLINE = '\033[4m'
+
 
 def get_ssh_client(host, nb_retries=0, retry_interval=1):
     # adapted from https://gist.github.com/acdha/6064215
@@ -260,6 +271,9 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
 
     app = remote_command(ssh_client, SETUP_SW_CMD, pty=True)
     watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    status = app.recv_exit_status()
+    if status != 0:
+        print(f'\n{bcolors.FAIL}Error occurred while setting up software')
 
     ssh_client.close()
 

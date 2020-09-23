@@ -197,7 +197,7 @@ def power_cycle(main_server, main_server_outlet_ip, aux_machine):
 
 
 def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
-               force=False):
+               power_cycle=False, reboot=False):
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     ssh_client = get_ssh_client(server)
@@ -212,12 +212,13 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
                 break
 
             if 'Synchronization failed' in output:
-                if force:
+                if power_cycle:
                     print('Synchronization failed power cycling...')
                     power_cycle(server, server_outlet_ip, aux_machine)
                     ssh_client = get_ssh_client(server, nb_retries=100)
                 else:
-                    print('Synchronization failed, use --force to power cycle')
+                    print('Synchronization failed, use --powercycle to power '
+                          'cycle')
                     sys.exit(3)
 
             retries += 1
@@ -227,8 +228,7 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
 
             print('failed to load bitstream, retrying')
 
-        # we always reboot if using force
-        if force:
+        if reboot:
             app = remote_command(ssh_client, 'sudo reboot')
             watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
             ssh_client.close()
@@ -360,11 +360,17 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000):
 
 
 def main():
-    if '--force' in sys.argv:
-        force = True
-        sys.argv.remove('--force')
+    if '--powercycle' in sys.argv:
+        power_cycle = True
+        sys.argv.remove('--powercycle')
     else:
-        force = False
+        power_cycle = False
+
+    if '--reboot' in sys.argv:
+        reboot = True
+        sys.argv.remove('--reboot')
+    else:
+        reboot = False
 
     if not (4 <= len(sys.argv) <= 5):
         sys.stderr.write(
@@ -380,14 +386,15 @@ def main():
         buf_size = int(sys.argv[3])
 
         setup_fpga(server, '192.168.1.5', nb_cores, buf_size, 'pktgen',
-                   force=force)
+                   power_cycle=power_cycle, reboot=reboot)
         sys.exit(0)
 
     pktgen = sys.argv[2]
     nb_cores = int(sys.argv[3])
     buf_size = int(sys.argv[4])
 
-    setup_fpga(server, '192.168.1.5', nb_cores, buf_size, pktgen, force=force)
+    setup_fpga(server, '192.168.1.5', nb_cores, buf_size, pktgen,
+               power_cycle=power_cycle, reboot=reboot)
 
     rate, pps, bps = run_experiment(server, pktgen, 1518)
     print('rate:', rate, pps, bps)

@@ -182,7 +182,7 @@ def launch_console(ssh_client, max_retries=5, ensure_clean=False):
     return app
 
 
-def power_cycle(main_server, main_server_outlet_ip, aux_machine):
+def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
     main_server_ssh = get_ssh_client(main_server)
     aux_machine_ssh = get_ssh_client(aux_machine)
 
@@ -225,7 +225,7 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
             if 'Synchronization failed' in output:
                 if power_cycle:
                     print('Synchronization failed power cycling...')
-                    power_cycle(server, server_outlet_ip, aux_machine)
+                    power_cycle_server(server, server_outlet_ip, aux_machine)
                     ssh_client = get_ssh_client(server, nb_retries=100)
                 else:
                     print('Synchronization failed, use --powercycle to power '

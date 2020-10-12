@@ -5,4 +5,4 @@ cd $SCRIPT_DIR
 source env.sh
 
 cd $HOME/frontdoor/front_door_rtl/hardware_test
-./load_bitstream.sh
+./load_bitstream.sh $1

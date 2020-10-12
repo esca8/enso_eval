@@ -11,6 +11,7 @@ import paramiko
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 PKTGEN_PATH = '/home/zzhao1/dpdk/pktgen-dpdk-pktgen-3.4.9-bak'
 RESULTS_PATH = '.'
+DEFAULT_FPGA = '1-12'
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
 RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
@@ -97,7 +98,7 @@ def remove_remote_file(host, remote_path):
     subprocess.run(['ssh', host, 'rm', remote_path])
 
 
-def watch_command(command, stop_condition=None, keyboard_interrupt=None,
+def watch_command(command, stop_condition=None, keyboard_int=None,
                   timeout=None):
     if stop_condition is None:
         stop_condition = command.exit_status_ready
@@ -128,26 +129,29 @@ def watch_command(command, stop_condition=None, keyboard_interrupt=None,
             if (timeout is not None) and (time.time() > deadline):
                 break
     except KeyboardInterrupt:
-        if keyboard_interrupt is None:
+        if keyboard_int is None:
             raise
-        keyboard_interrupt()
+        keyboard_int()
         raise
 
     return output
 
 
-def launch_console(ssh_client, max_retries=5, ensure_clean=False):
+def launch_console(ssh_client, max_retries=5, ensure_clean=False, fpga=None):
     retries = 0
+
+    if fpga is None:
+        fpga = DEFAULT_FPGA
+
     while True:
         app = remote_command(ssh_client, RUN_CONSOLE_CMD, pty=True)
-        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                      timeout=10)
+        watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=10)
 
         app.send('source path.tcl\n')
-        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
+        output = watch_command(app, keyboard_int=lambda: app.send('\x03'),
                                timeout=2)
         lines = output.split('\n')
-        lines = [ln for ln in lines if '@1#1-12#Intel ' in ln and ': ' in ln]
+        lines = [ln for ln in lines if f'@1#{fpga}#Intel ' in ln and ': ' in ln]
 
         if len(lines) == 1:
             break
@@ -165,13 +169,13 @@ def launch_console(ssh_client, max_retries=5, ensure_clean=False):
     device = lines[0].split(':')[0]
 
     app.send(f'set_jtag {device}\n')
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'), timeout=1)
+    watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=1)
 
     # make sure registers are zeroed
     if ensure_clean:
         app.send('read_pcie\n')
-        output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                               timeout=1)
+        output = watch_command(app, keyboard_int=lambda: app.send('\x03'),
+                               timeout=0.5)
         lines = [ln for ln in output.split('\n') if ' : 0x' in ln]
         for ln in lines:
             reg_value = ln.split(' : ')[1]
@@ -187,7 +191,7 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
     aux_machine_ssh = get_ssh_client(aux_machine)
 
     app = remote_command(main_server_ssh, 'sudo poweroff')
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    watch_command(app, keyboard_int=lambda: app.send('\x03'))
     main_server_ssh.close()
 
     print('Waiting for server to power off')
@@ -197,18 +201,21 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
         aux_machine_ssh,
         f'tplink-smarthome-api setPowerState {main_server_outlet_ip} false'
     )
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    watch_command(app, keyboard_int=lambda: app.send('\x03'))
     time.sleep(5)
     app = remote_command(
         aux_machine_ssh,
         f'tplink-smarthome-api setPowerState {main_server_outlet_ip} true'
     )
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    watch_command(app, keyboard_int=lambda: app.send('\x03'))
     aux_machine_ssh.close()
 
 
-def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
-               power_cycle=False, reboot=False):
+def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
+               power_cycle=False, reboot=False, fpga=None):
+    if fpga is None:
+        fpga = DEFAULT_FPGA
+
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     ssh_client = get_ssh_client(server)
@@ -216,39 +223,39 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
     retries = 0
     while True:
         while True:
-            app = remote_command(ssh_client, LOAD_BITSTREAM_CMD, pty=True)
-            output = watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+            app = remote_command(ssh_client, f'{LOAD_BITSTREAM_CMD} {fpga}',
+                                 pty=True)
+            output = watch_command(app, keyboard_int=lambda: app.send('\x03'))
             status = app.recv_exit_status()
             if status == 0:
                 break
 
             if 'Synchronization failed' in output:
                 if power_cycle:
-                    print('Synchronization failed power cycling...')
+                    print('Synchronization failed, power cycling...')
                     power_cycle_server(server, server_outlet_ip, aux_machine)
                     ssh_client = get_ssh_client(server, nb_retries=100)
                 else:
                     print('Synchronization failed, use --powercycle to power '
                           'cycle')
-                    sys.exit(3)
 
             retries += 1
             if retries >= 5:
                 print(f'Failed to load bitstream {retries} times')
                 sys.exit(2)
 
-            print('failed to load bitstream, retrying')
+            print('Failed to load bitstream, retrying')
 
         if reboot:
             app = remote_command(ssh_client, 'sudo reboot')
-            watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+            watch_command(app, keyboard_int=lambda: app.send('\x03'))
             ssh_client.close()
 
             time.sleep(2)
 
             ssh_client = get_ssh_client(server, nb_retries=100)
 
-        app = launch_console(ssh_client, ensure_clean=True)
+        app = launch_console(ssh_client, ensure_clean=True, fpga=fpga)
         if app is not None:
             break
 
@@ -256,21 +263,19 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
 
     commands = [
         'get_top_stats',
-        f'set_core_num {nb_cores}',
         f'set_buf_size {buf_size}',
         'read_pcie',
     ]
 
     for cmd in commands:
         app.send(cmd + '\n')
-        watch_command(app, keyboard_interrupt=lambda: app.send('\x03'),
-                      timeout=1)
+        watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=1)
 
     app.send('\x03')  # Exit console
     time.sleep(1)
 
     app = remote_command(ssh_client, SETUP_SW_CMD, pty=True)
-    watch_command(app, keyboard_interrupt=lambda: app.send('\x03'))
+    watch_command(app, keyboard_int=lambda: app.send('\x03'))
     status = app.recv_exit_status()
     if status != 0:
         print(f'\n{bcolors.FAIL}Error occurred while setting up software')
@@ -280,9 +285,8 @@ def setup_fpga(server, server_outlet_ip, nb_cores, buf_size, aux_machine,
 
 def get_fpga_stats(console):
     console.send('get_top_stats\n')
-    output = watch_command(console,
-                           keyboard_interrupt=lambda: console.send('\x03'),
-                           timeout=1)
+    output = watch_command(console, keyboard_int=lambda: console.send('\x03'),
+                           timeout=0.5)
 
     lines = output.split('\n')
 
@@ -301,7 +305,8 @@ def get_pktgen_command(rate, pkt_size, duration):
     return f'{RUN_PKTGEN_CMD} {PKTGEN_PATH} {rate} {pkt_size} {duration}'
 
 
-def run_experiment(app_server, pktgen_server, pkt_size, duration=2000):
+def run_experiment(app_server, pktgen_server, pkt_size, duration=2000,
+                   fpga=None):
     """Runs an experiment using a packet generator and an application.
 
     duration: duration that pktgen will send packets (in ms)
@@ -318,7 +323,7 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000):
     pktgen_ssh_client = get_ssh_client(pktgen_server)
     app_ssh_client = get_ssh_client(app_server)
 
-    console = launch_console(app_ssh_client)
+    console = launch_console(app_ssh_client, fpga=fpga)
 
     app = remote_command(app_ssh_client, app_command, pty=True)
 
@@ -340,7 +345,7 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000):
         output_process = app
 
         watch_command(output_process, stop_condition=pktgen.exit_status_ready,
-                      keyboard_interrupt=pktgen.close)
+                      keyboard_int=pktgen.close)
 
         time.sleep(1)
 
@@ -386,6 +391,13 @@ def main():
     else:
         reboot = False
 
+    if '--fpga' in sys.argv:
+        opt_idx = sys.argv.index('--fpga')
+        fpga = sys.argv[opt_idx + 1]
+        del sys.argv[opt_idx:opt_idx+2]
+    else:
+        fpga = DEFAULT_FPGA
+
     if not (4 <= len(sys.argv) <= 5):
         sys.stderr.write(
             f'usage: {sys.argv[0]} <server> [pktgen] <nb cores> <buf size>\n'
@@ -399,18 +411,18 @@ def main():
         nb_cores = int(sys.argv[2])
         buf_size = int(sys.argv[3])
 
-        setup_fpga(server, '192.168.1.5', nb_cores, buf_size, 'pktgen',
-                   power_cycle=power_cycle, reboot=reboot)
+        setup_fpga(server, '192.168.1.5', buf_size, 'pktgen',
+                   power_cycle=power_cycle, reboot=reboot, fpga=fpga)
         sys.exit(0)
 
     pktgen = sys.argv[2]
     nb_cores = int(sys.argv[3])
     buf_size = int(sys.argv[4])
 
-    setup_fpga(server, '192.168.1.5', nb_cores, buf_size, pktgen,
-               power_cycle=power_cycle, reboot=reboot)
+    setup_fpga(server, '192.168.1.5', buf_size, pktgen,
+               power_cycle=power_cycle, reboot=reboot, fpga=fpga)
 
-    rate, pps, bps = run_experiment(server, pktgen, 1518)
+    rate, pps, bps = run_experiment(server, pktgen, 1518, fpga=fpga)
     print('rate:', rate, pps, bps)
 
 

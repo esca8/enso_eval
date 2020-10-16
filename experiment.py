@@ -5,6 +5,10 @@ import signal
 import subprocess
 import sys
 import time
+import select
+import termios
+import tty
+import socket
 
 import paramiko
 
@@ -268,19 +272,50 @@ def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
     ]
 
     for cmd in commands:
-        app.send(cmd + '\n')
+        app.send(cmd + '\r\n')
         watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=1)
 
-    app.send('\x03')  # Exit console
-    time.sleep(1)
-
-    app = remote_command(ssh_client, SETUP_SW_CMD, pty=True)
-    watch_command(app, keyboard_int=lambda: app.send('\x03'))
-    status = app.recv_exit_status()
+    sw_setup = remote_command(ssh_client, f'{SETUP_SW_CMD} {buf_size}',
+                              pty=True)
+    watch_command(sw_setup, keyboard_int=lambda: sw_setup.send('\x03'))
+    status = sw_setup.recv_exit_status()
     if status != 0:
         print(f'\n{bcolors.FAIL}Error occurred while setting up software')
 
+    posix_shell(app)
+
     ssh_client.close()
+
+
+def posix_shell(chan):
+    oldtty = termios.tcgetattr(sys.stdin)
+    try:
+        tty.setraw(sys.stdin.fileno())
+        tty.setcbreak(sys.stdin.fileno())
+        chan.settimeout(0.0)
+
+        chan.send('\n')
+
+        while True:
+            r, w, e = select.select([chan, sys.stdin], [], [])
+            if chan in r:
+                try:
+                    data = chan.recv(512)
+                    decoded_data = data.decode('utf-8')
+                    if len(decoded_data) == 0:
+                        break
+                    sys.stdout.write(decoded_data)
+                    sys.stdout.flush()
+                except socket.timeout:
+                    pass
+            if sys.stdin in r:
+                x = sys.stdin.read(1)
+                if len(x) == 0:
+                    break
+                chan.send(x)
+
+    finally:
+        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, oldtty)
 
 
 def get_fpga_stats(console):

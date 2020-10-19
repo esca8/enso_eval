@@ -312,6 +312,9 @@ def posix_shell(chan):
                 x = sys.stdin.read(1)
                 if len(x) == 0:
                     break
+                # make sure we read arrow keys
+                if x == '\x1b':
+                    x += sys.stdin.read(2)
                 chan.send(x)
 
     finally:

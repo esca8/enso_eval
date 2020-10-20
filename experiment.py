@@ -10,17 +10,22 @@ import termios
 import tty
 import socket
 
+import click
 import paramiko
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 PKTGEN_PATH = '/home/zzhao1/dpdk/pktgen-dpdk-pktgen-3.4.9-bak'
 RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-12'
+DEFAULT_BUF_SIZE = 8191
+DEFAULT_OUTLET = '192.168.1.5'
+DEFAULT_PKT_SIZE = 64
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
 RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
 RUN_PKTGEN_CMD = f'{EVAL_PATH}/helper_scripts/run_pktgen.sh'
 SETUP_SW_CMD = f'{EVAL_PATH}/helper_scripts/setup_sw.sh'
+
 
 # from here: https://stackoverflow.com/a/287944/2027390
 class bcolors:
@@ -216,7 +221,7 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
 
 
 def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
-               power_cycle=False, reboot=False, fpga=None):
+               power_cycle=False, reboot=False, fpga=None, interactive=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
 
@@ -282,7 +287,10 @@ def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
     if status != 0:
         print(f'\n{bcolors.FAIL}Error occurred while setting up software')
 
-    posix_shell(app)
+    if interactive:
+        posix_shell(app)
+    else:
+        app.send('\x03')
 
     ssh_client.close()
 
@@ -416,52 +424,48 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000,
     return rate, pps, bps
 
 
-def main():
-    if '--powercycle' in sys.argv:
-        power_cycle = True
-        sys.argv.remove('--powercycle')
+@click.command()
+@click.argument('server')
+@click.option('--pktgen', default=None,
+              help='Specify pktgen server. Otherwise use interactive mode.')
+@click.option('--power-cycle/--no-power-cycle', default=False,
+              help='Enable power cycling in case of synchronization fail.')
+@click.option('--reboot/--no-reboot', default=False,
+              help='Always reboots after loading bitstream.')
+@click.option('--fpga', default=DEFAULT_FPGA, show_default=True,
+              help='Choose the FPGA.')
+@click.option('--outlet', default=DEFAULT_OUTLET, show_default=True,
+              help='Specify outlet IP.')
+@click.option('--aux-server', default=None, show_default=True,
+              help='Specify aux server. By default it is the same as pktgen.')
+@click.option('--buf-size', default=[DEFAULT_BUF_SIZE], show_default=True,
+              multiple=True, help='Buffer size used by each software queue.')
+@click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
+              multiple=True, help='Specify the packet size.')
+def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
+         buf_size, pkt_size):
+    """Run frontdoor experiment.
+
+    SERVER is the server that has the FPGA.
+    """
+
+    if aux_server is None:
+        aux_server = pktgen
+
+    # TODO(sadok) iterate over vector product of pkt sizes and buf sizes
+
+    # if pktgen is not specified we only run the setup in interactive mode
+    if pktgen is None:
+        print('Running in interactive mode')
+        setup_fpga(server, outlet, buf_size[0], aux_server,
+                   power_cycle=power_cycle, reboot=reboot, fpga=fpga,
+                   interactive=True)
     else:
-        power_cycle = False
-
-    if '--reboot' in sys.argv:
-        reboot = True
-        sys.argv.remove('--reboot')
-    else:
-        reboot = False
-
-    if '--fpga' in sys.argv:
-        opt_idx = sys.argv.index('--fpga')
-        fpga = sys.argv[opt_idx + 1]
-        del sys.argv[opt_idx:opt_idx+2]
-    else:
-        fpga = DEFAULT_FPGA
-
-    if not (4 <= len(sys.argv) <= 5):
-        sys.stderr.write(
-            f'usage: {sys.argv[0]} <server> [pktgen] <nb cores> <buf size>\n'
-        )
-        sys.exit(1)
-
-    server = sys.argv[1]
-
-    # if pktgen is not specified we only run the setup
-    if len(sys.argv) == 4:
-        nb_cores = int(sys.argv[2])
-        buf_size = int(sys.argv[3])
-
-        setup_fpga(server, '192.168.1.5', buf_size, 'pktgen',
+        setup_fpga(server, outlet, buf_size[0], aux_server,
                    power_cycle=power_cycle, reboot=reboot, fpga=fpga)
-        sys.exit(0)
 
-    pktgen = sys.argv[2]
-    nb_cores = int(sys.argv[3])
-    buf_size = int(sys.argv[4])
-
-    setup_fpga(server, '192.168.1.5', buf_size, pktgen,
-               power_cycle=power_cycle, reboot=reboot, fpga=fpga)
-
-    rate, pps, bps = run_experiment(server, pktgen, 1518, fpga=fpga)
-    print('rate:', rate, pps, bps)
+        rate, pps, bps = run_experiment(server, pktgen, 1518, fpga=fpga)
+        print('rate:', rate, pps, bps)
 
 
 if __name__ == "__main__":

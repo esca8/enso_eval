@@ -11,4 +11,4 @@ cd $HOME/frontdoor/front_door_rtl/software/fd/kernel/linux/
 sudo ./install
 cd $HOME/frontdoor/front_door_rtl/software
 make clean
-make BUF_SIZE=$1
+make BUFFER_SIZE=$1 HEAD_UPDATE_PERIOD=$2

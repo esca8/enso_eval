@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
 
+import itertools
 import os
+import re
+import select
 import signal
+import socket
 import subprocess
 import sys
-import time
-import select
 import termios
+import time
 import tty
-import socket
 
 import click
 import paramiko
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
-PKTGEN_PATH = '/home/zzhao1/dpdk/pktgen-dpdk-pktgen-3.4.9-bak'
 RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-12'
 DEFAULT_BUF_SIZE = 8191
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
+DEFAULT_NB_PKTS = 10000000
+PORT = 80
+SW_STARTUP_DELAY = 5  # amount of time (in sec.) we wait for software to start
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
 RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
+RUN_APP_CMD = f'{EVAL_PATH}/helper_scripts/run_app.sh'
 RUN_PKTGEN_CMD = f'{EVAL_PATH}/helper_scripts/run_pktgen.sh'
 SETUP_SW_CMD = f'{EVAL_PATH}/helper_scripts/setup_sw.sh'
 
@@ -146,6 +151,16 @@ def watch_command(command, stop_condition=None, keyboard_int=None,
     return output
 
 
+def run_console_commands(console, commands, timeout=1):
+    if not isinstance(commands, list):
+        commands = [commands]
+
+    for cmd in commands:
+        console.send(cmd + '\n')
+        watch_command(console, keyboard_int=lambda: console.send('\x03'),
+                      timeout=timeout)
+
+
 def launch_console(ssh_client, max_retries=5, ensure_clean=False, fpga=None):
     retries = 0
 
@@ -177,8 +192,7 @@ def launch_console(ssh_client, max_retries=5, ensure_clean=False, fpga=None):
 
     device = lines[0].split(':')[0]
 
-    app.send(f'set_jtag {device}\n')
-    watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=1)
+    run_console_commands(app, f'set_jtag {device}\n')
 
     # make sure registers are zeroed
     if ensure_clean:
@@ -221,7 +235,8 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
 
 
 def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
-               power_cycle=False, reboot=False, fpga=None, interactive=False):
+               power_cycle=False, reboot=False, fpga=None, interactive=False,
+               leave_console_open=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
 
@@ -264,8 +279,8 @@ def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
 
             ssh_client = get_ssh_client(server, nb_retries=100)
 
-        app = launch_console(ssh_client, ensure_clean=True, fpga=fpga)
-        if app is not None:
+        jtag_console = launch_console(ssh_client, ensure_clean=True, fpga=fpga)
+        if jtag_console is not None:
             break
 
         print('Registers are not zeroed, reloading bitstream')
@@ -276,9 +291,7 @@ def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
         'read_pcie',
     ]
 
-    for cmd in commands:
-        app.send(cmd + '\r\n')
-        watch_command(app, keyboard_int=lambda: app.send('\x03'), timeout=1)
+    run_console_commands(jtag_console, commands)
 
     sw_setup = remote_command(ssh_client, f'{SETUP_SW_CMD} {buf_size}',
                               pty=True)
@@ -288,9 +301,11 @@ def setup_fpga(server, server_outlet_ip, buf_size, aux_machine,
         print(f'\n{bcolors.FAIL}Error occurred while setting up software')
 
     if interactive:
-        posix_shell(app)
+        posix_shell(jtag_console)
+    elif leave_console_open:
+        return jtag_console
     else:
-        app.send('\x03')
+        jtag_console.send('\x03')
 
     ssh_client.close()
 
@@ -347,81 +362,129 @@ def get_fpga_stats(console):
     return stats
 
 
-def get_pktgen_command(rate, pkt_size, duration):
-    return f'{RUN_PKTGEN_CMD} {PKTGEN_PATH} {rate} {pkt_size} {duration}'
-
-
-def run_experiment(app_server, pktgen_server, pkt_size, duration=2000,
-                   fpga=None):
-    """Runs an experiment using a packet generator and an application.
-
-    duration: duration that pktgen will send packets (in ms)
-    Return: rate from 0 to 100 of zero loss throughput.
-    The experiment ends when the packet generator process exits. Therefore the
-    packet generator should be programmed to exit at some point, otherwise the
-    experiment will never finish.
-    """
-
-    app_command = '/home/sadok/app.sh'
+def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
+                   queues_per_core, fpga=None, console=None):
+    """Runs an experiment using a packet generator and an application."""
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     pktgen_ssh_client = get_ssh_client(pktgen_server)
-    app_ssh_client = get_ssh_client(app_server)
 
-    console = launch_console(app_ssh_client, fpga=fpga)
+    sw_instances = []
+    sw_ssh_clients = []
 
-    app = remote_command(app_ssh_client, app_command, pty=True)
+    if console is None:
+        app_ssh_client = get_ssh_client(app_server)
+        console = launch_console(app_ssh_client, fpga=fpga)
+
+    nb_rules = queues_per_core * nb_cores
+
+    pktgen = remote_command(pktgen_ssh_client, RUN_PKTGEN_CMD, pty=True)
+
+    for i in range(nb_cores):
+        sw_ssh = get_ssh_client(app_server)
+        sw = remote_command(
+            sw_ssh, f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core}',
+            pty=True
+        )
+        sw_instances.append(sw)
+        sw_ssh_clients.append(sw_ssh)
+        time.sleep(0.1)
 
     # TODO(sadok) may try multiple times to get more data points
 
-    # determine zero loss throughput
-    rate = 1
-    pps = 0
-    bps = 0
-    while rate <= 100:
-        print('Trying rate:', rate)
+    def interrupt_all_sw():
+        for sw in sw_instances:
+            sw.send('\x03')
 
-        time.sleep(5)  # ensure that app has started
+    # wait for software to start
+    watch_command(sw_instances[-1], keyboard_int=lambda: interrupt_all_sw(),
+                  timeout=SW_STARTUP_DELAY, stop_condition=lambda: False)
+    watch_command(pktgen, keyboard_int=pktgen.close, timeout=5)
 
-        pktgen_command = get_pktgen_command(rate, pkt_size, duration)
-        pktgen = remote_command(pktgen_ssh_client, pktgen_command, pty=True)
+    commands = [
+        f'set 0 count {nb_pkts}',
+        f'range 0 dst port start {PORT}',
+        f'range 0 src ip max 192.168.0.{nb_rules - 1}',
+        f'range 0 size start {pkt_size}',
+    ]
 
-        # output_process = pktgen
-        output_process = app
+    run_console_commands(pktgen, commands, timeout=0.5)
 
-        watch_command(output_process, stop_condition=pktgen.exit_status_ready,
-                      keyboard_int=pktgen.close)
+    rx_pkts = 0
+    expected_rx_pkts = 0
+    zero_loss_rate = 0
 
-        time.sleep(1)
+    for rate in range(1, 101):
+        commands = [
+            f'set 0 rate {rate}',
+            'start 0',
+        ]
+        run_console_commands(pktgen, commands, timeout=0.5)
 
-        stats = get_fpga_stats(console)
-        if stats['IN_PKT'] != stats['DMA_PKT']:
-            # packets were dropped by the FPGA
+        opackets = 0
+        # make sure all packets have been sent
+        while opackets < nb_pkts:
+            pktgen.send(
+                'lua \'print(pktgen.portStats("all", "port")[0].opackets)\'\n')
+            while True:
+                output = watch_command(
+                    pktgen, keyboard_int=lambda: pktgen.send('\x03'),
+                    timeout=0.5)
+                lines = output.split('\r\n')
+                lines = [ln for ln in lines if ln.isdigit()]
+                if len(lines) > 0:
+                    opackets = int(lines[-1])
+                    break
+
+        expected_rx_pkts += nb_pkts
+        time.sleep(2)
+
+        # check number of received packets on software
+        rx_pkts = 0
+        for sw in sw_instances:
+            while True:
+                output = watch_command(sw, keyboard_int=lambda: sw.send('\x03'),
+                                       timeout=0.1)
+                lines = output.split('\n')
+                line = lines[-2]  # ignore, possibly incomplete, last line
+                goodput, pkts = re.search(
+                    r'Goodput: (.*) Mbps  #pkts: (.*)', line).group(1, 2)
+
+                # make sure it is done receiving packets
+                if float(goodput) == 0:
+                    rx_pkts += int(pkts)
+                    break
+
+                time.sleep(2)
+
+        if rx_pkts != expected_rx_pkts:
+            stats = get_fpga_stats(console)
+            print('rx_pkts:', rx_pkts, 'expected_rx_pkts:', expected_rx_pkts)
+            if stats['PKT_DROP'] != 0:
+                print('Some packets were dropped by rules, jtag console:')
+                posix_shell(console)
             break
 
-        download_file(pktgen_server, f'{PKTGEN_PATH}/pps{pkt_size}.txt',
-                      RESULTS_PATH)
-        download_file(pktgen_server, f'{PKTGEN_PATH}/bps{pkt_size}.txt',
-                      RESULTS_PATH)
+        zero_loss_rate = rate
 
-        with open(f'pps{pkt_size}.txt') as f:
-            pps = float(f.read())
-
-        with open(f'bps{pkt_size}.txt') as f:
-            bps = float(f.read())
-
-        rate += 1
-
-    rate -= 1
-
-    app.send('\x03')  # Exit app
-    console.send('\x03')  # Exit console
-
-    app_ssh_client.close()
+    pktgen.send('quit\n')
+    time.sleep(0.1)
     pktgen_ssh_client.close()
 
-    return rate, pps, bps
+    console.send('\x03')  # Exit console
+
+    # exit sw instances
+    print('exiting sw')
+    for sw in sw_instances:
+        sw.send('\x03')
+
+    time.sleep(0.1)
+
+    for sw_ssh in sw_ssh_clients:
+        sw_ssh.close()
+
+    return zero_loss_rate
 
 
 @click.command()
@@ -431,7 +494,7 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000,
 @click.option('--power-cycle/--no-power-cycle', default=False,
               help='Enable power cycling in case of synchronization fail.')
 @click.option('--reboot/--no-reboot', default=False,
-              help='Always reboots after loading bitstream.')
+              help='Always reboot after loading bitstream.')
 @click.option('--fpga', default=DEFAULT_FPGA, show_default=True,
               help='Choose the FPGA.')
 @click.option('--outlet', default=DEFAULT_OUTLET, show_default=True,
@@ -439,11 +502,20 @@ def run_experiment(app_server, pktgen_server, pkt_size, duration=2000,
 @click.option('--aux-server', default=None, show_default=True,
               help='Specify aux server. By default it is the same as pktgen.')
 @click.option('--buf-size', default=[DEFAULT_BUF_SIZE], show_default=True,
-              multiple=True, help='Buffer size used by each software queue.')
+              type=int, multiple=True,
+              help='Buffer size used by each software queue.')
 @click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
-              multiple=True, help='Specify the packet size.')
+              type=int, multiple=True, help='Specify the packet size.')
+@click.option('--nb-pkts', default=DEFAULT_NB_PKTS, show_default=True,
+              help='Specify the number of packets used in each experiment.')
+@click.option('--nb-cores', default=[1], show_default=True, multiple=True,
+              type=int, help='Specify the number of cores.')
+@click.option('--queues-per-core', default=[1], show_default=True, type=int,
+              multiple=True, help='Specify the number of queues in each core.')
+@click.option('--results-file', default='results.csv', show_default=True,
+              help='Specify file to save results.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
-         buf_size, pkt_size):
+         buf_size, pkt_size, nb_pkts, nb_cores, queues_per_core, results_file):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -452,20 +524,43 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     if aux_server is None:
         aux_server = pktgen
 
-    # TODO(sadok) iterate over vector product of pkt sizes and buf sizes
-
     # if pktgen is not specified we only run the setup in interactive mode
     if pktgen is None:
         print('Running in interactive mode')
         setup_fpga(server, outlet, buf_size[0], aux_server,
                    power_cycle=power_cycle, reboot=reboot, fpga=fpga,
                    interactive=True)
-    else:
-        setup_fpga(server, outlet, buf_size[0], aux_server,
-                   power_cycle=power_cycle, reboot=reboot, fpga=fpga)
+        sys.exit(0)
 
-        rate, pps, bps = run_experiment(server, pktgen, 1518, fpga=fpga)
-        print('rate:', rate, pps, bps)
+    if not results_file.endswith('.csv'):
+        results_file += '.csv'
+
+    with open(results_file, 'w') as f:
+        f.write('buf_s,pkt_s,cores,queues,rate\n')
+
+    for buf_s, pkt_s, cores, queues in itertools.product(
+            buf_size, pkt_size, nb_cores, queues_per_core):
+        print('Running with:')
+        print('  buffer size:', buf_s)
+        print('  pkt size:', pkt_s)
+        print('  cores:', cores)
+        print('  queues:', queues)
+        jtag_console = setup_fpga(server, outlet, buf_s, aux_server,
+                                  power_cycle=power_cycle, reboot=reboot,
+                                  fpga=fpga, leave_console_open=True)
+        rate = run_experiment(server, pktgen, pkt_s, nb_pkts, cores, queues,
+                              fpga=fpga, console=jtag_console)
+        print('Result with:')
+        print('  buffer size:', buf_s)
+        print('  pkt size:', pkt_s)
+        print('  cores:', cores)
+        print('  queues:', queues)
+        print('-------------------')
+        print('rate:', rate)
+        print('-------------------')
+
+        with open(results_file, 'a') as f:
+            f.write(f'{buf_s},{pkt_s},{cores},{queues},{rate}\n')
 
 
 if __name__ == "__main__":

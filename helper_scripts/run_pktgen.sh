@@ -4,12 +4,14 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 cd $SCRIPT_DIR
 source env-pktgen.sh
 
-cd $1
+cd $PKTGEN_DIR
 
-sudo sh -c "echo $2 > rate.txt"
-sudo sh -c "echo $3 > pkt_size.txt"
-sudo sh -c "echo $4 > duration.txt"
+# port 0
+sudo ./app/x86_64-native-linuxapp-gcc/pktgen -l 0-3 -n 4 -w 01:00.0 -m 500 \
+    --file-prefix pktgen-auto --proc-type=primary -- -T -m "[:1-3].0" \
+    -l log.txt -f $SCRIPT_DIR/pktgen_cfg.pkt
 
-sudo ./app/x86_64-native-linuxapp-gcc/pktgen -l 2-3 -n 4 \
-    -w 01:00.0 -m 500 --file-prefix pktgen2 --proc-type=primary -- -T \
-    -m "[:3].0" -l log.txt -f $SCRIPT_DIR/../set_pktgen.lua
+# port 1
+# sudo ./app/x86_64-native-linuxapp-gcc/pktgen -l 0-3 -n 4 -w 01:00.01 -m 500 \
+#     --file-prefix pktgen-auto --proc-type=primary -- -T -m "[:1-3].0" \
+#     -l log.txt -f $SCRIPT_DIR/pktgen_cfg.pkt

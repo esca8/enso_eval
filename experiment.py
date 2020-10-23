@@ -114,7 +114,8 @@ def remove_remote_file(host, remote_path):
 
 
 def watch_command(command, stop_condition=None, keyboard_int=None,
-                  timeout=None):
+                  timeout=None, stdout=True, stderr=True, stop_pattern=None,
+                  max_match_length=128):
     if stop_condition is None:
         stop_condition = command.exit_status_ready
 
@@ -123,23 +124,32 @@ def watch_command(command, stop_condition=None, keyboard_int=None,
 
     output = ''
 
+    def continue_running():
+        if (stop_pattern is not None):
+            search_len = min(len(output), max_match_length)
+            if re.search(stop_pattern, output[-search_len:]):
+                return False
+        return not stop_condition()
+
     try:
-        while not stop_condition():
+        while continue_running():
             time.sleep(0.01)
 
             if command.recv_ready():
                 data = command.recv(512)
                 decoded_data = data.decode('utf-8')
                 output += decoded_data
-                sys.stdout.write(decoded_data)
-                sys.stdout.flush()
+                if stdout:
+                    sys.stdout.write(decoded_data)
+                    sys.stdout.flush()
 
             if command.recv_stderr_ready():
                 data = command.recv_stderr(512)
                 decoded_data = data.decode('utf-8')
                 output += decoded_data
-                sys.stderr.write(decoded_data)
-                sys.stderr.flush()
+                if stderr:
+                    sys.stderr.write(decoded_data)
+                    sys.stderr.flush()
 
             if (timeout is not None) and (time.time() > deadline):
                 break
@@ -152,14 +162,20 @@ def watch_command(command, stop_condition=None, keyboard_int=None,
     return output
 
 
-def run_console_commands(console, commands, timeout=1):
+def run_console_commands(console, commands, timeout=1, console_pattern=None):
     if not isinstance(commands, list):
         commands = [commands]
+
+    if console_pattern is not None:
+        console_pattern_len = len(console_pattern)
+    else:
+        console_pattern_len = None
 
     for cmd in commands:
         console.send(cmd + '\n')
         watch_command(console, keyboard_int=lambda: console.send('\x03'),
-                      timeout=timeout)
+                      timeout=timeout, stop_pattern=console_pattern,
+                      max_match_length=console_pattern_len)
 
 
 def launch_console(ssh_client, max_retries=5, ensure_clean=False, fpga=None):
@@ -389,9 +405,6 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
         )
         sw_instances.append(sw)
         sw_ssh_clients.append(sw_ssh)
-        time.sleep(0.1)
-
-    # TODO(sadok) may try multiple times to get more data points
 
     def interrupt_all_sw():
         for sw in sw_instances:
@@ -399,11 +412,16 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 
     # wait for software to start
     watch_command(sw_instances[-1], keyboard_int=lambda: interrupt_all_sw(),
-                  timeout=SW_STARTUP_DELAY, stop_condition=lambda: False)
-    watch_command(pktgen, keyboard_int=pktgen.close, timeout=5)
+                  stop_pattern='Goodput: 0 Mbps  #pkts:.*')
+    watch_command(pktgen, keyboard_int=pktgen.close, stop_pattern='## Done ##')
 
     # if a sw instance has finished, something wrong happened. We try rebooting
     if sw_instances[0].exit_status_ready():
+        watch_command(sw_instances[0], timeout=1)
+        pktgen.send('quit\n')
+        time.sleep(0.1)
+        pktgen_ssh_client.close()
+        console.send('\x03')
         return None
 
     commands = [
@@ -431,47 +449,34 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
         while opackets < nb_pkts:
             pktgen.send(
                 'lua \'print(pktgen.portStats("all", "port")[0].opackets)\'\n')
-            while True:
-                output = watch_command(
-                    pktgen, keyboard_int=lambda: pktgen.send('\x03'),
-                    timeout=0.5)
-                lines = output.split('\r\n')
-                lines = [ln for ln in lines if ln.isdigit()]
-                if len(lines) > 0:
-                    opackets = int(lines[-1])
-                    break
+            output = watch_command(
+                pktgen, keyboard_int=lambda: pktgen.send('\x03'),
+                stop_pattern='\r\n\\d+\r\n'
+            )
+            lines = output.split('\r\n')
+            lines = [ln for ln in lines if ln.isdigit()]
+            opackets = int(lines[-1])
 
         expected_rx_pkts += nb_pkts
-        time.sleep(2)
 
         # check number of received packets on software
         rx_pkts = 0
         for sw in sw_instances:
-            while True:
-                output = watch_command(sw, keyboard_int=lambda: sw.send('\x03'),
-                                       timeout=0.1)
-                lines = output.split('\n')
-                if len(lines) < 2:
-                    time.sleep(2.1)
-                    continue
+            # make sure it is done receiving packets
+            output = watch_command(sw, keyboard_int=lambda: sw.send('\x03'),
+                                   stop_pattern='Goodput: 0 Mbps  #pkts:.*\r\n')
+            lines = output.split('\n')
+            line = lines[-2]
+            pkts = re.search(r'#pkts: (.*)', line).group(1)
 
-                line = lines[-2]  # ignore, possibly incomplete, last line
-                goodput, pkts = re.search(
-                    r'Goodput: (.*) Mbps  #pkts: (.*)', line).group(1, 2)
-
-                # make sure it is done receiving packets
-                if float(goodput) == 0:
-                    rx_pkts += int(pkts)
-                    break
-
-                time.sleep(2)
+            rx_pkts += int(pkts)
 
         if rx_pkts != expected_rx_pkts:
-            stats = get_fpga_stats(console)
+            # stats = get_fpga_stats(console)
             print('rx_pkts:', rx_pkts, 'expected_rx_pkts:', expected_rx_pkts)
-            if stats['PKT_DROP'] != 0:
-                print('Some packets were dropped by rules, jtag console:')
-                posix_shell(console)
+            # if stats['PKT_DROP'] != 0:
+            #     print('Some packets were dropped by rules, jtag console:')
+            #     posix_shell(console)
             break
 
         zero_loss_rate = rate

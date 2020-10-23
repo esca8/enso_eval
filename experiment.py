@@ -17,7 +17,7 @@ import paramiko
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 RESULTS_PATH = '.'
-DEFAULT_FPGA = '1-12'
+DEFAULT_FPGA = '1-13'
 DEFAULT_BUF_SIZE = 8191
 DEFAULT_HEAD_UPDATE_PERIOD = 64
 DEFAULT_OUTLET = '192.168.1.5'

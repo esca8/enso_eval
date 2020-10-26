@@ -20,6 +20,7 @@ RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-13'
 DEFAULT_BUF_SIZE = 8191
 DEFAULT_HEAD_UPDATE_PERIOD = 64
+DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
 DEFAULT_NB_PKTS = 10000000
@@ -251,9 +252,9 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
     aux_machine_ssh.close()
 
 
-def setup_fpga(server, server_outlet_ip, buf_size, head_update, aux_machine,
-               power_cycle=False, reboot=False, fpga=None, interactive=False,
-               leave_console_open=False):
+def setup(server, server_outlet_ip, buf_size, head_update, batch_size,
+          aux_machine, power_cycle=False, reboot=False, fpga=None, 
+          interactive=False, leave_console_open=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
 
@@ -309,7 +310,8 @@ def setup_fpga(server, server_outlet_ip, buf_size, head_update, aux_machine,
     run_console_commands(jtag_console, commands)
 
     sw_setup = remote_command(
-        ssh_client, f'{SETUP_SW_CMD} {buf_size} {head_update}', pty=True
+        ssh_client, f'{SETUP_SW_CMD} {buf_size} {head_update} {batch_size}',
+        pty=True
     )
     watch_command(sw_setup, keyboard_int=lambda: sw_setup.send('\x03'))
     status = sw_setup.recv_exit_status()
@@ -522,6 +524,8 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 @click.option('--head-update', default=[DEFAULT_HEAD_UPDATE_PERIOD],
               show_default=True, type=int, multiple=True,
               help='Number of packets between FPGA header pointer updates.')
+@click.option('--batch_size', default=[DEFAULT_BATCH_SIZE], show_default=True,
+              type=int, multiple=True, help='Number of packets in a batch.')
 @click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
               type=int, multiple=True, help='Specify the packet size.')
 @click.option('--nb-pkts', default=DEFAULT_NB_PKTS, show_default=True,
@@ -534,8 +538,8 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
               help='Specify file to save results.')
 @click.option('--runs', default=1, help='Number of runs for each experiment.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
-         buf_size, head_update, pkt_size, nb_pkts, nb_cores, queues_per_core,
-         results_file, runs):
+         buf_size, head_update, batch_size, pkt_size, nb_pkts, nb_cores,
+         queues_per_core, results_file, runs):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -547,31 +551,37 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     # if pktgen is not specified we only run the setup in interactive mode
     if pktgen is None:
         print('Running in interactive mode')
-        setup_fpga(server, outlet, buf_size[0], head_update[0], aux_server,
-                   power_cycle=power_cycle, reboot=reboot, fpga=fpga,
-                   interactive=True)
+        setup(
+            server, outlet, buf_size[0], head_update[0], batch_size[0],
+            aux_server, power_cycle=power_cycle, reboot=reboot, fpga=fpga,
+            interactive=True
+        )
         sys.exit(0)
 
     if not results_file.endswith('.csv'):
         results_file += '.csv'
 
     with open(results_file, 'w') as f:
-        f.write('buf_s,h_upd,pkt_s,cores,queues,rate\n')
+        f.write('buf_s,h_upd,batch_s,pkt_s,cores,queues,rate\n')
 
-    for buf_s, h_upd, pkt_s, cores, queues in itertools.product(
-            buf_size, head_update, pkt_size, nb_cores, queues_per_core):
+    experiments = itertools.product(
+        buf_size, head_update, batch_size, pkt_size, nb_cores, queues_per_core
+    )
+
+    for buf_s, h_upd, batch_s, pkt_s, cores, queues in experiments:
         for _ in range(runs):
             for trial in range(3):
                 print('Running with:')
                 print('  buffer size:', buf_s)
                 print('  header pointer update:', h_upd)
+                print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
                 print('  queues:', queues)
 
                 should_reboot = reboot or (trial > 0)
-                jtag_console = setup_fpga(
-                    server, outlet, buf_s, h_upd, aux_server,
+                jtag_console = setup(
+                    server, outlet, buf_s, h_upd, batch_s, aux_server,
                     power_cycle=power_cycle, reboot=should_reboot, fpga=fpga,
                     leave_console_open=True
                 )
@@ -587,6 +597,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('Result with:')
                 print('  buffer size:', buf_s)
                 print('  header pointer update:', h_upd)
+                print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
                 print('  queues:', queues)

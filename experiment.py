@@ -429,6 +429,8 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
         f'range 0 dst port start {PORT}',
         f'range 0 src ip max 192.168.0.{nb_rules - 1}',
         f'range 0 size start {pkt_size}',
+        f'range 0 size min {pkt_size}',
+        f'range 0 size max {pkt_size}',
     ]
 
     run_console_commands(pktgen, commands, timeout=0.5)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import ipaddress
 import itertools
 import os
 import re
@@ -18,18 +19,18 @@ import paramiko
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-13'
-DEFAULT_BUF_SIZE = 8191
-DEFAULT_HEAD_UPDATE_PERIOD = 64
+DEFAULT_DSC_BUF_SIZE = 8192
+DEFAULT_PKT_BUF_SIZE = 8192
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
 DEFAULT_NB_PKTS = 10000000
 PORT = 80
-SW_STARTUP_DELAY = 5  # amount of time (in sec.) we wait for software to start
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
 RUN_CONSOLE_CMD = f'{EVAL_PATH}/helper_scripts/run_console.sh'
 RUN_APP_CMD = f'{EVAL_PATH}/helper_scripts/run_app.sh'
+RUN_DISPATCHER_CMD = f'{EVAL_PATH}/helper_scripts/run_dispatcher.sh'
 RUN_PKTGEN_CMD = f'{EVAL_PATH}/helper_scripts/run_pktgen.sh'
 SETUP_SW_CMD = f'{EVAL_PATH}/helper_scripts/setup_sw.sh'
 
@@ -210,7 +211,7 @@ def launch_console(ssh_client, max_retries=5, ensure_clean=False, fpga=None):
 
     device = lines[0].split(':')[0]
 
-    run_console_commands(app, f'set_jtag {device}\n')
+    run_console_commands(app, f'set_jtag {device}\n', console_pattern='\r\n% ')
 
     # make sure registers are zeroed
     if ensure_clean:
@@ -252,8 +253,8 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
     aux_machine_ssh.close()
 
 
-def setup(server, server_outlet_ip, buf_size, head_update, batch_size,
-          aux_machine, power_cycle=False, reboot=False, fpga=None, 
+def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, batch_size,
+          aux_machine, power_cycle=False, reboot=False, fpga=None,
           interactive=False, leave_console_open=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
@@ -304,14 +305,14 @@ def setup(server, server_outlet_ip, buf_size, head_update, batch_size,
         print('Registers are not zeroed, reloading bitstream')
 
     commands = [
-        f'set_buf_size {buf_size}',
+        f'set_dsc_buf_size {dsc_buf_size}',
+        f'set_pkt_buf_size {pkt_buf_size}',
     ]
-
-    run_console_commands(jtag_console, commands)
+    run_console_commands(jtag_console, commands, console_pattern='\r\n% ')
 
     sw_setup = remote_command(
-        ssh_client, f'{SETUP_SW_CMD} {buf_size} {head_update} {batch_size}',
-        pty=True
+        ssh_client,
+        f'{SETUP_SW_CMD} {dsc_buf_size} {pkt_buf_size} {batch_size}', pty=True
     )
     watch_command(sw_setup, keyboard_int=lambda: sw_setup.send('\x03'))
     status = sw_setup.recv_exit_status()
@@ -381,10 +382,13 @@ def get_fpga_stats(console):
 
 
 def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
-                   queues_per_core, fpga=None, console=None):
+                   queues_per_core, fpga=None, console=None, dispatch=False,
+                   start_hint=1, packet_gen_max=None, init_ip='192.168.0.0'):
     """Runs an experiment using a packet generator and an application."""
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    start_hint = max(1, start_hint)
 
     pktgen_ssh_client = get_ssh_client(pktgen_server)
 
@@ -399,14 +403,25 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 
     pktgen = remote_command(pktgen_ssh_client, RUN_PKTGEN_CMD, pty=True)
 
-    for i in range(nb_cores):
+    if dispatch:
         sw_ssh = get_ssh_client(app_server)
         sw = remote_command(
-            sw_ssh, f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core}',
+            sw_ssh,
+            f'{RUN_DISPATCHER_CMD} {nb_cores} {PORT} {nb_rules}',
             pty=True
         )
         sw_instances.append(sw)
         sw_ssh_clients.append(sw_ssh)
+    else:
+        for i in range(nb_cores):
+            sw_ssh = get_ssh_client(app_server)
+            sw = remote_command(
+                sw_ssh,
+                f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core}',
+                pty=True
+            )
+            sw_instances.append(sw)
+            sw_ssh_clients.append(sw_ssh)
 
     def interrupt_all_sw():
         for sw in sw_instances:
@@ -414,7 +429,7 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 
     # wait for software to start
     watch_command(sw_instances[-1], keyboard_int=lambda: interrupt_all_sw(),
-                  stop_pattern='Goodput: 0 Mbps  #pkts:.*')
+                  stop_pattern='Goodput: 0 Mbps  #bytes:.*')
     watch_command(pktgen, keyboard_int=pktgen.close, stop_pattern='## Done ##')
 
     # if a sw instance has finished, something wrong happened. We try rebooting
@@ -426,27 +441,31 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
         console.send('\x03')
         return None
 
+    max_ip = ipaddress.ip_address(init_ip) + nb_rules - 1
+
     commands = [
         f'set 0 count {nb_pkts}',
         f'range 0 dst port start {PORT}',
-        f'range 0 src ip max 192.168.0.{nb_rules - 1}',
+        f'range 0 src ip max {max_ip}',
         f'range 0 size start {pkt_size}',
         f'range 0 size min {pkt_size}',
         f'range 0 size max {pkt_size}',
     ]
 
-    run_console_commands(pktgen, commands, timeout=0.5)
+    run_console_commands(pktgen, commands, timeout=0.5,
+                         console_pattern='\r\nPktgen:/> ')
 
-    rx_pkts = 0
-    expected_rx_pkts = 0
+    total_bytes = 0
+    expected_bytes = 0
     zero_loss_rate = 0
 
-    for rate in range(1, 101):
+    for rate in range(start_hint, 101):
         commands = [
             f'set 0 rate {rate}',
             'start 0',
         ]
-        run_console_commands(pktgen, commands, timeout=0.5)
+        run_console_commands(pktgen, commands, timeout=0.5,
+                             console_pattern='\r\nPktgen:/> ')
 
         opackets = 0
         # make sure all packets have been sent
@@ -461,26 +480,50 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
             lines = [ln for ln in lines if ln.isdigit()]
             opackets = int(lines[-1])
 
-        expected_rx_pkts += nb_pkts
+        expected_bytes += nb_pkts * pkt_size
 
         # check number of received packets on software
-        rx_pkts = 0
+        total_bytes = 0
         for sw in sw_instances:
             # make sure it is done receiving packets
-            output = watch_command(sw, keyboard_int=lambda: sw.send('\x03'),
-                                   stop_pattern='Goodput: 0 Mbps  #pkts:.*\r\n')
+            output = watch_command(
+                sw, keyboard_int=lambda: sw.send('\x03'),
+                stop_pattern='Goodput: [^0].* Mbps  #bytes:.*\r\n', timeout=20
+            )
+            output = watch_command(
+                sw, keyboard_int=lambda: sw.send('\x03'),
+                stop_pattern='Goodput: 0 Mbps  #bytes:.*\r\n'
+            )
             lines = output.split('\n')
-            line = lines[-2]
-            pkts = re.search(r'#pkts: (.*)', line).group(1)
+            if len(lines) >= 2:
+                line = lines[-2]
+            else:
+                line = lines[-1]
 
-            rx_pkts += int(pkts)
+            nb_bytes = re.search(r'#bytes: (\d+)', line).group(1)
 
-        if rx_pkts != expected_rx_pkts:
-            # stats = get_fpga_stats(console)
-            print('rx_pkts:', rx_pkts, 'expected_rx_pkts:', expected_rx_pkts)
-            # if stats['PKT_DROP'] != 0:
-            #     print('Some packets were dropped by rules, jtag console:')
-            #     posix_shell(console)
+            if nb_bytes == 0:
+                pktgen.send('quit\n')
+                time.sleep(0.1)
+                pktgen_ssh_client.close()
+
+                console.send('\x03')  # Exit console
+
+                # exit sw instances
+                print('exiting sw')
+                for sw in sw_instances:
+                    sw.send('\x03')
+
+                time.sleep(0.1)
+
+                for sw_ssh in sw_ssh_clients:
+                    sw_ssh.close()
+                return None
+
+            total_bytes += int(nb_bytes)
+
+        if total_bytes != expected_bytes:
+            print(f'Received {total_bytes}/{expected_bytes} bytes.')
             break
 
         zero_loss_rate = rate
@@ -518,13 +561,13 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
               help='Specify outlet IP.')
 @click.option('--aux-server', default=None, show_default=True,
               help='Specify aux server. By default it is the same as pktgen.')
-@click.option('--buf-size', default=[DEFAULT_BUF_SIZE], show_default=True,
-              type=int, multiple=True,
-              help='Buffer size used by each software queue.')
-@click.option('--head-update', default=[DEFAULT_HEAD_UPDATE_PERIOD],
+@click.option('--dsc-buf-size', default=[DEFAULT_DSC_BUF_SIZE],
               show_default=True, type=int, multiple=True,
-              help='Number of packets between FPGA header pointer updates.')
-@click.option('--batch_size', default=[DEFAULT_BATCH_SIZE], show_default=True,
+              help='Buffer size used by each software queue.')
+@click.option('--pkt-buf-size', default=[DEFAULT_PKT_BUF_SIZE],
+              show_default=True, type=int, multiple=True,
+              help='Buffer size used by each software queue.')
+@click.option('--batch-size', default=[DEFAULT_BATCH_SIZE], show_default=True,
               type=int, multiple=True, help='Number of packets in a batch.')
 @click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
               type=int, multiple=True, help='Specify the packet size.')
@@ -537,9 +580,12 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 @click.option('--results-file', default='results.csv', show_default=True,
               help='Specify file to save results.')
 @click.option('--runs', default=1, help='Number of runs for each experiment.')
+@click.option('--dispatch/--no-dispatch', default=False,
+              help='Use single queue and a dispatch core. This ignores '
+              '--queues-per-core and uses an extra core for the dispacther.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
-         buf_size, head_update, batch_size, pkt_size, nb_pkts, nb_cores,
-         queues_per_core, results_file, runs):
+         dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_pkts, nb_cores,
+         queues_per_core, results_file, runs, dispatch):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -552,28 +598,42 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     if pktgen is None:
         print('Running in interactive mode')
         setup(
-            server, outlet, buf_size[0], head_update[0], batch_size[0],
+            server, outlet, dsc_buf_size[0], pkt_buf_size[0], batch_size[0],
             aux_server, power_cycle=power_cycle, reboot=reboot, fpga=fpga,
             interactive=True
         )
         sys.exit(0)
 
-    if not results_file.endswith('.csv'):
-        results_file += '.csv'
+    if results_file.endswith('.csv'):
+        results_file = results_file[:-4]
+
+    if dispatch:
+        results_file += '-dispatch'
+
+    results_file += '.csv'
 
     with open(results_file, 'w') as f:
-        f.write('buf_s,h_upd,batch_s,pkt_s,cores,queues,rate\n')
+        f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,queues,rate\n')
 
     experiments = itertools.product(
-        buf_size, head_update, batch_size, pkt_size, nb_cores, queues_per_core
+        dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_cores,
+        queues_per_core
     )
 
-    for buf_s, h_upd, batch_s, pkt_s, cores, queues in experiments:
+    total_duration = 0
+    nb_runs = 0
+
+    for exp in experiments:
+        dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
+        exp_string = ','.join(str(i) for i in exp)
+        start_hint = 50
         for _ in range(runs):
-            for trial in range(3):
+            nb_trials = 3
+            for trial in range(nb_trials):
+                start_time = time.time()
                 print('Running with:')
-                print('  buffer size:', buf_s)
-                print('  header pointer update:', h_upd)
+                print('  dsc buffer size:', dsc_buf_s)
+                print('  pkt buffer size:', pkt_buf_s)
                 print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
@@ -581,22 +641,31 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
                 should_reboot = reboot or (trial > 0)
                 jtag_console = setup(
-                    server, outlet, buf_s, h_upd, batch_s, aux_server,
+                    server, outlet, dsc_buf_s, pkt_buf_s, batch_s, aux_server,
                     power_cycle=power_cycle, reboot=should_reboot, fpga=fpga,
                     leave_console_open=True
                 )
                 rate = run_experiment(
                     server, pktgen, pkt_s, nb_pkts, cores, queues, fpga=fpga,
-                    console=jtag_console
+                    console=jtag_console, dispatch=dispatch,
+                    start_hint=start_hint
                 )
+
+                if rate == 0 and start_hint > 1:
+                    # We were too generous in our start hint, we repeat the
+                    # measurement with a more conservative value
+                    start_hint = 1
+                    continue
 
                 if rate is None:
                     print('Error, will try rebooting')
                     continue
 
+                start_hint = max(rate-2, 1)
+
                 print('Result with:')
-                print('  buffer size:', buf_s)
-                print('  header pointer update:', h_upd)
+                print('  dsc buffer size:', dsc_buf_s)
+                print('  pkt buffer size:', pkt_buf_s)
                 print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
@@ -606,9 +675,19 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('-------------------')
 
                 with open(results_file, 'a') as f:
-                    f.write(f'{buf_s},{h_upd},{pkt_s},{cores},{queues},{rate}'
-                            '\n')
+                    f.write(f'{exp_string},{rate}\n')
+
+                finish_time = time.time()
+                run_duration = finish_time - start_time
+                total_duration += run_duration
+                nb_runs += 1
+                avg_duration = total_duration / nb_runs
+                print(f'Run took {run_duration}s  average: {avg_duration}s')
                 break
+
+            if trial == nb_trials:
+                print(f'Failed to run same experiment {trial} times.')
+                sys.exit(4)
 
 
 if __name__ == "__main__":

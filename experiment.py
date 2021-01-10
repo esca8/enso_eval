@@ -2,6 +2,7 @@
 
 import ipaddress
 import itertools
+import math
 import os
 import re
 import select
@@ -16,11 +17,17 @@ import tty
 import click
 import paramiko
 
+from fpga_pkt_gen.frontend.fpga_pktgen import FpgaPktgen
+from helper_scripts.generate_synthetic_trace import generate_pcap
+
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
+FPGA_PKTGEN_PATH = f'{EVAL_PATH}/fpga_pkt_gen'
+MAX_NB_PCAP_FLITS = 8192  # applies to FPGA pktgen only
 RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-13'
-DEFAULT_DSC_BUF_SIZE = 8192
-DEFAULT_PKT_BUF_SIZE = 8192
+DEFAULT_PKTGEN_FPGA = '1-12'
+DEFAULT_DSC_BUF_SIZE = 1024
+DEFAULT_PKT_BUF_SIZE = 4192
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
@@ -94,7 +101,7 @@ def get_ssh_client(host, nb_retries=0, retry_interval=1):
     return client
 
 
-def remote_command(client, command, pty=False):
+def remote_command(client, command, pty=False, print_command=True):
     transport = client.get_transport()
     session = transport.open_session()
 
@@ -103,6 +110,9 @@ def remote_command(client, command, pty=False):
         session.get_pty()
 
     session.exec_command(command)
+
+    if print_command:
+        print(f'exp command: {command}')
 
     return session
 
@@ -117,7 +127,7 @@ def remove_remote_file(host, remote_path):
 
 def watch_command(command, stop_condition=None, keyboard_int=None,
                   timeout=None, stdout=True, stderr=True, stop_pattern=None,
-                  max_match_length=128):
+                  max_match_length=1024):
     if stop_condition is None:
         stop_condition = command.exit_status_ready
 
@@ -381,7 +391,119 @@ def get_fpga_stats(console):
     return stats
 
 
-def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
+class SwPktgen:
+    def __init__(self, pktgen_server):
+        self.pktgen_ssh_client = get_ssh_client(pktgen_server)
+        self.pktgen = remote_command(self.pktgen_ssh_client, RUN_PKTGEN_CMD,
+                                     pty=True)
+
+    def wait_until_ready(self):
+        watch_command(self.pktgen, keyboard_int=self.pktgen.close,
+                      stop_pattern='## Done ##')
+
+    def config(self, nb_rules, nb_pkts, pkt_size, init_ip):
+        max_ip = ipaddress.ip_address(init_ip) + nb_rules - 1
+
+        commands = [
+            f'set 0 count {nb_pkts}',
+            f'range 0 dst port start {PORT}',
+            f'range 0 src ip max {max_ip}',
+            f'range 0 size start {pkt_size}',
+            f'range 0 size min {pkt_size}',
+            f'range 0 size max {pkt_size}',
+        ]
+
+        run_console_commands(self.pktgen, commands, timeout=0.5,
+                             console_pattern='\r\nPktgen:/> ')
+
+    def start(self, rate):
+        commands = [
+            f'set 0 rate {rate}',
+            'start 0',
+        ]
+        run_console_commands(self.pktgen, commands, timeout=0.5,
+                             console_pattern='\r\nPktgen:/> ')
+
+    def clear(self):
+        run_console_commands(self.pktgen, 'clr', timeout=0.5,
+                             console_pattern='\r\nPktgen:/> ')
+
+    def close(self):
+        self.pktgen.send('quit\n')
+        time.sleep(0.1)
+        self.pktgen_ssh_client.close()
+
+    def get_nb_sent_pkts(self):
+        self.pktgen.get_nb_sent_pkts()
+        self.pktgen.send(
+            'lua \'print(pktgen.portStats("all", "port")[0].opackets)\'\n')
+        output = watch_command(
+            self.pktgen, keyboard_int=lambda: self.pktgen.send('\x03'),
+            stop_pattern='\r\n\\d+\r\n'
+        )
+        lines = output.split('\r\n')
+        lines = [ln for ln in lines if ln.isdigit()]
+        return int(lines[-1])
+
+
+class HwPktgen:
+    def __init__(self, pktgen_server, fpga_id, remote_dir, load_bitstream):
+        self.pktgen = FpgaPktgen(pktgen_server, fpga_id, remote_dir,
+                                 load_bitstream=load_bitstream)
+        self.last_loaded_pcap = None
+        self.nb_pcap_iters = 0
+
+    def wait_until_ready(self):
+        pass
+
+    def config(self, nb_rules, nb_pkts, pkt_size, init_ip):
+        if nb_pkts % nb_rules != 0:
+            sys.stderr.write('Number of packets it not a multiple of number of'
+                             ' rules')
+            sys.exit(1)
+
+        pkt_size_in_flits = int(math.ceil(pkt_size / 64))
+        total_nb_flits = nb_rules * pkt_size_in_flits
+
+        if total_nb_flits > MAX_NB_PCAP_FLITS:
+            sys.stderr.write('pcap size exceeds maximum number of flits')
+            sys.exit(1)
+
+        script_path = os.path.dirname(os.path.abspath(__file__))
+
+        # note that we will generate a pcap with only nb_rules packets, this is
+        # the minimum that we need
+        pcap_path = f'{script_path}/pcaps/{nb_rules}_{pkt_size}_{nb_rules}.pcap'
+
+        # check if needed pcap already exists, otherwise create it
+        if not os.path.exists(pcap_path):
+            generate_pcap(nb_rules, pcap_path, pkt_size, nb_rules)
+
+        # avoid loading same pcap
+        if self.last_loaded_pcap != pcap_path:
+            self.last_loaded_pcap = pcap_path
+            self.pktgen.load_pcap(pcap_path)
+
+        self.nb_pcap_iters = int(nb_pkts/nb_rules)
+        self.pktgen.nb_pcap_iters = self.nb_pcap_iters
+
+    def start(self, rate):
+        self.pktgen.nb_pcap_iters = self.nb_pcap_iters
+        self.pktgen.rate = rate
+        self.pktgen.start()
+
+    def clear(self):
+        self.pktgen.clear()
+
+    def close(self):
+        self.pktgen.stop()
+
+    def get_nb_sent_pkts(self):
+        stats = self.pktgen.get_top_stats()
+        return stats['REG_GEN_PKT']
+
+
+def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
                    queues_per_core, fpga=None, console=None, dispatch=False,
                    start_hint=1, packet_gen_max=None, init_ip='192.168.0.0'):
     """Runs an experiment using a packet generator and an application."""
@@ -389,8 +511,6 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
     start_hint = max(1, start_hint)
-
-    pktgen_ssh_client = get_ssh_client(pktgen_server)
 
     sw_instances = []
     sw_ssh_clients = []
@@ -400,8 +520,6 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
         console = launch_console(app_ssh_client, fpga=fpga)
 
     nb_rules = queues_per_core * nb_cores
-
-    pktgen = remote_command(pktgen_ssh_client, RUN_PKTGEN_CMD, pty=True)
 
     if dispatch:
         sw_ssh = get_ssh_client(app_server)
@@ -428,57 +546,31 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
             sw.send('\x03')
 
     # wait for software to start
-    watch_command(sw_instances[-1], keyboard_int=lambda: interrupt_all_sw(),
+    watch_command(sw_instances[-1], keyboard_int=interrupt_all_sw,
                   stop_pattern='Goodput: 0 Mbps  #bytes:.*')
-    watch_command(pktgen, keyboard_int=pktgen.close, stop_pattern='## Done ##')
 
     # if a sw instance has finished, something wrong happened. We try rebooting
     if sw_instances[0].exit_status_ready():
         watch_command(sw_instances[0], timeout=1)
-        pktgen.send('quit\n')
-        time.sleep(0.1)
-        pktgen_ssh_client.close()
         console.send('\x03')
         return None
 
-    max_ip = ipaddress.ip_address(init_ip) + nb_rules - 1
-
-    commands = [
-        f'set 0 count {nb_pkts}',
-        f'range 0 dst port start {PORT}',
-        f'range 0 src ip max {max_ip}',
-        f'range 0 size start {pkt_size}',
-        f'range 0 size min {pkt_size}',
-        f'range 0 size max {pkt_size}',
-    ]
-
-    run_console_commands(pktgen, commands, timeout=0.5,
-                         console_pattern='\r\nPktgen:/> ')
+    pktgen.config(nb_rules, nb_pkts, pkt_size, init_ip)
 
     total_bytes = 0
     expected_bytes = 0
     zero_loss_rate = 0
 
     for rate in range(start_hint, 101):
-        commands = [
-            f'set 0 rate {rate}',
-            'start 0',
-        ]
-        run_console_commands(pktgen, commands, timeout=0.5,
-                             console_pattern='\r\nPktgen:/> ')
+        pktgen.start(rate)
 
         opackets = 0
         # make sure all packets have been sent
         while opackets < nb_pkts:
-            pktgen.send(
-                'lua \'print(pktgen.portStats("all", "port")[0].opackets)\'\n')
-            output = watch_command(
-                pktgen, keyboard_int=lambda: pktgen.send('\x03'),
-                stop_pattern='\r\n\\d+\r\n'
-            )
-            lines = output.split('\r\n')
-            lines = [ln for ln in lines if ln.isdigit()]
-            opackets = int(lines[-1])
+            opackets = pktgen.get_nb_sent_pkts()
+            time.sleep(0.5)
+
+        pktgen.clear()
 
         expected_bytes += nb_pkts * pkt_size
 
@@ -503,10 +595,6 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
             nb_bytes = re.search(r'#bytes: (\d+)', line).group(1)
 
             if nb_bytes == 0:
-                pktgen.send('quit\n')
-                time.sleep(0.1)
-                pktgen_ssh_client.close()
-
                 console.send('\x03')  # Exit console
 
                 # exit sw instances
@@ -527,10 +615,6 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
             break
 
         zero_loss_rate = rate
-
-    pktgen.send('quit\n')
-    time.sleep(0.1)
-    pktgen_ssh_client.close()
 
     console.send('\x03')  # Exit console
 
@@ -583,9 +667,11 @@ def run_experiment(app_server, pktgen_server, pkt_size, nb_pkts, nb_cores,
 @click.option('--dispatch/--no-dispatch', default=False,
               help='Use single queue and a dispatch core. This ignores '
               '--queues-per-core and uses an extra core for the dispacther.')
+@click.option('--fpga-pktgen/--sw-pktgen', default=False,
+              help='Use FPGA packet generator.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
          dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_pkts, nb_cores,
-         queues_per_core, results_file, runs, dispatch):
+         queues_per_core, results_file, runs, dispatch, fpga_pktgen):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -603,6 +689,13 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
             interactive=True
         )
         sys.exit(0)
+
+    def get_pktgen_obj():
+        if fpga_pktgen:
+            return HwPktgen(pktgen, DEFAULT_PKTGEN_FPGA, FPGA_PKTGEN_PATH, True)
+        return SwPktgen(pktgen)
+
+    pktgen_obj = get_pktgen_obj()
 
     if results_file.endswith('.csv'):
         results_file = results_file[:-4]
@@ -623,6 +716,8 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     total_duration = 0
     nb_runs = 0
 
+    pktgen_obj.wait_until_ready()
+
     for exp in experiments:
         dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
         exp_string = ','.join(str(i) for i in exp)
@@ -639,15 +734,21 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('  cores:', cores)
                 print('  queues:', queues)
 
-                should_reboot = reboot or (trial > 0)
+                # should_reboot = reboot or (trial > 0)
+                should_reboot = reboot
+
                 jtag_console = setup(
                     server, outlet, dsc_buf_s, pkt_buf_s, batch_s, aux_server,
                     power_cycle=power_cycle, reboot=should_reboot, fpga=fpga,
                     leave_console_open=True
                 )
+
+                if should_reboot:
+                    pktgen_obj = get_pktgen_obj()
+
                 rate = run_experiment(
-                    server, pktgen, pkt_s, nb_pkts, cores, queues, fpga=fpga,
-                    console=jtag_console, dispatch=dispatch,
+                    server, pktgen_obj, pkt_s, nb_pkts, cores, queues,
+                    fpga=fpga, console=jtag_console, dispatch=dispatch,
                     start_hint=start_hint
                 )
 
@@ -688,6 +789,8 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
             if trial == nb_trials:
                 print(f'Failed to run same experiment {trial} times.')
                 sys.exit(4)
+
+    pktgen_obj.close()
 
 
 if __name__ == "__main__":

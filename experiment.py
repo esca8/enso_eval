@@ -14,6 +14,8 @@ import termios
 import time
 import tty
 
+from collections import defaultdict
+
 import click
 import paramiko
 
@@ -709,23 +711,25 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     with open(results_file, 'w') as f:
         f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,queues,rate\n')
 
-    experiments = itertools.product(
-        dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_cores,
-        queues_per_core
-    )
-
     total_duration = 0
     nb_runs = 0
 
     pktgen_obj.wait_until_ready()
 
-    for exp in experiments:
-        dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
-        exp_string = ','.join(str(i) for i in exp)
-        start_hint = 50
-        for _ in range(runs):
-            nb_trials = 3
+    hints = defaultdict(lambda: 50)
+
+    for _ in range(runs):
+        experiments = itertools.product(
+            dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_cores,
+            queues_per_core
+        )
+        for exp in experiments:
+            dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
+            exp_string = ','.join(str(i) for i in exp)
+
+            nb_trials = 10
             for trial in range(nb_trials):
+                start_hint = hints[exp_string]
                 start_time = time.time()
                 print('Running with:')
                 print('  dsc buffer size:', dsc_buf_s)
@@ -756,14 +760,14 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 if rate == 0 and start_hint > 1:
                     # We were too generous in our start hint, we repeat the
                     # measurement with a more conservative value
-                    start_hint = 1
+                    hints[exp_string] = int(start_hint/2)
                     continue
 
                 if rate is None:
                     print('Error, will try rebooting')
                     continue
 
-                start_hint = max(rate-2, 1)
+                hints[exp_string] = max(rate-2, 1)
 
                 print('Result with:')
                 print('  dsc buffer size:', dsc_buf_s)

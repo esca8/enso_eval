@@ -31,7 +31,7 @@ DEFAULT_PKT_BUF_SIZE = 4192
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
-DEFAULT_NB_PKTS = 10000000
+DEFAULT_NB_PKTS = 8388608  # power of 2
 PORT = 80
 
 LOAD_BITSTREAM_CMD = f'{EVAL_PATH}/helper_scripts/load_bitstream.sh'
@@ -580,7 +580,8 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
             # make sure it is done receiving packets
             output = watch_command(
                 sw, keyboard_int=lambda: sw.send('\x03'),
-                stop_pattern='Goodput: [^0].* Mbps  #bytes:.*\r\n', timeout=20
+                stop_pattern='Goodput: [^0].* Mbps  #bytes:.*\r\n', timeout=20,
+                max_match_length=8192
             )
             output = watch_command(
                 sw, keyboard_int=lambda: sw.send('\x03'),

@@ -101,7 +101,7 @@ def get_ssh_client(host, nb_retries=0, retry_interval=1):
     return client
 
 
-def remote_command(client, command, pty=False, print_command=True):
+def remote_command(client, command, pty=False, print_command=False):
     transport = client.get_transport()
     session = transport.open_session()
 

@@ -24,7 +24,7 @@ from helper_scripts.generate_synthetic_trace import generate_pcap
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 FPGA_PKTGEN_PATH = f'{EVAL_PATH}/fpga_pkt_gen'
-MAX_NB_PCAP_FLITS = 8192  # applies to FPGA pktgen only
+MAX_NB_PCAP_FLITS = 16384  # applies to FPGA pktgen only
 RESULTS_PATH = '.'
 DEFAULT_FPGA = '1-13'
 DEFAULT_PKTGEN_FPGA = '1-12'
@@ -403,13 +403,15 @@ class SwPktgen:
         watch_command(self.pktgen, keyboard_int=self.pktgen.close,
                       stop_pattern='## Done ##')
 
-    def config(self, nb_rules, nb_pkts, pkt_size, init_ip):
-        max_ip = ipaddress.ip_address(init_ip) + nb_rules - 1
+    def config(self, nb_src, nb_dest, nb_pkts, pkt_size, init_ip):
+        max_src_ip = ipaddress.ip_address(init_ip) + nb_src - 1
+        max_dst_ip = ipaddress.ip_address(init_ip) + nb_dest - 1
 
         commands = [
             f'set 0 count {nb_pkts}',
             f'range 0 dst port start {PORT}',
-            f'range 0 src ip max {max_ip}',
+            f'range 0 src ip max {max_src_ip}',
+            f'range 0 dst ip max {max_dst_ip}',
             f'range 0 size start {pkt_size}',
             f'range 0 size min {pkt_size}',
             f'range 0 size max {pkt_size}',
@@ -447,6 +449,10 @@ class SwPktgen:
         lines = [ln for ln in lines if ln.isdigit()]
         return int(lines[-1])
 
+    def get_tx_rate(self):
+        # TODO(sadok) Not sure if there is a way to check the TX rate here
+        return 0
+
 
 class HwPktgen:
     def __init__(self, pktgen_server, fpga_id, remote_dir, load_bitstream):
@@ -458,14 +464,18 @@ class HwPktgen:
     def wait_until_ready(self):
         pass
 
-    def config(self, nb_rules, nb_pkts, pkt_size, init_ip):
-        if nb_pkts % nb_rules != 0:
+    def config(self, nb_src, nb_dest, nb_pkts, pkt_size, init_ip):
+        if nb_pkts % nb_dest != 0:
             sys.stderr.write('Number of packets it not a multiple of number of'
-                             ' rules')
+                             ' destinations')
             sys.exit(1)
 
+        # note that we will generate a pcap with only nb_dest packets, this is
+        # the minimum that we need
+        nb_pcap_pkts = nb_dest
+
         pkt_size_in_flits = int(math.ceil(pkt_size / 64))
-        total_nb_flits = nb_rules * pkt_size_in_flits
+        total_nb_flits = nb_pcap_pkts * pkt_size_in_flits
 
         if total_nb_flits > MAX_NB_PCAP_FLITS:
             sys.stderr.write('pcap size exceeds maximum number of flits')
@@ -473,21 +483,24 @@ class HwPktgen:
 
         script_path = os.path.dirname(os.path.abspath(__file__))
 
-        # note that we will generate a pcap with only nb_rules packets, this is
-        # the minimum that we need
-        pcap_path = f'{script_path}/pcaps/{nb_rules}_{pkt_size}_{nb_rules}.pcap'
+        pcap_path = (
+            f'{script_path}/pcaps/'
+            f'{nb_pcap_pkts}_{pkt_size}_{nb_src}_{nb_dest}.pcap'
+        )
 
         # check if needed pcap already exists, otherwise create it
         if not os.path.exists(pcap_path):
-            generate_pcap(nb_rules, pcap_path, pkt_size, nb_rules)
+            generate_pcap(nb_pcap_pkts, pcap_path, pkt_size, nb_src, nb_dest)
 
         # avoid loading same pcap
         if self.last_loaded_pcap != pcap_path:
             self.last_loaded_pcap = pcap_path
             self.pktgen.load_pcap(pcap_path)
 
-        self.nb_pcap_iters = int(nb_pkts/nb_rules)
+        self.nb_pcap_iters = int(nb_pkts/nb_pcap_pkts)
         self.pktgen.nb_pcap_iters = self.nb_pcap_iters
+
+        self.pktgen.tx_window = int(nb_pkts/2)
 
     def start(self, rate):
         self.pktgen.nb_pcap_iters = self.nb_pcap_iters
@@ -503,6 +516,9 @@ class HwPktgen:
     def get_nb_sent_pkts(self):
         stats = self.pktgen.get_top_stats()
         return stats['REG_GEN_PKT']
+
+    def get_tx_rate(self):
+        return self.pktgen.get_tx_xput()
 
 
 def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
@@ -521,7 +537,8 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
         app_ssh_client = get_ssh_client(app_server)
         console = launch_console(app_ssh_client, fpga=fpga)
 
-    nb_rules = queues_per_core * nb_cores
+    nb_dest = nb_rules = queues_per_core * nb_cores
+    nb_src = nb_cores  # defines number of descriptor queues
 
     if dispatch:
         sw_ssh = get_ssh_client(app_server)
@@ -555,9 +572,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
     if sw_instances[0].exit_status_ready():
         watch_command(sw_instances[0], timeout=1)
         console.send('\x03')
-        return None
+        return None, None
 
-    pktgen.config(nb_rules, nb_pkts, pkt_size, init_ip)
+    pktgen.config(nb_src, nb_dest, nb_pkts, pkt_size, init_ip)
 
     total_bytes = 0
     expected_bytes = 0
@@ -609,7 +626,7 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
 
                 for sw_ssh in sw_ssh_clients:
                     sw_ssh.close()
-                return None
+                return None, None
 
             total_bytes += int(nb_bytes)
 
@@ -631,7 +648,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
     for sw_ssh in sw_ssh_clients:
         sw_ssh.close()
 
-    return zero_loss_rate
+    # pktgen_tx = pktgen.get_tx_rate()
+
+    return zero_loss_rate, 0 # pktgen_tx
 
 
 @click.command()
@@ -708,15 +727,30 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
     results_file += '.csv'
 
-    with open(results_file, 'w') as f:
-        f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,queues,rate\n')
+    hints = defaultdict(lambda: 50)
+    results_tracker = defaultdict(int)
+
+    # if the results file exists, we continue from where we stopped
+    try:
+        with open(results_file, 'r') as f:
+            next(f)  # make sure we skip the header
+            for ln in f:
+                values = ln.split(',')
+                exp_string = ','.join(values[:-2])
+                results_tracker[exp_string] += 1
+                rate = int(values[-2])
+                rate = max(rate-2, 1)
+                hints[exp_string] = rate
+                print(f'hint  {exp_string}: {rate}')
+    except FileNotFoundError:
+        with open(results_file, 'w') as f:
+            f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,queues,rate,'
+                    'pktgen_tx\n')
 
     total_duration = 0
     nb_runs = 0
 
     pktgen_obj.wait_until_ready()
-
-    hints = defaultdict(lambda: 50)
 
     for _ in range(runs):
         experiments = itertools.product(
@@ -726,6 +760,10 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
         for exp in experiments:
             dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
             exp_string = ','.join(str(i) for i in exp)
+
+            if results_tracker[exp_string] >= runs:
+                print(f'Skipping "{exp_string}"')
+                continue
 
             nb_trials = 10
             for trial in range(nb_trials):
@@ -751,7 +789,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 if should_reboot:
                     pktgen_obj = get_pktgen_obj()
 
-                rate = run_experiment(
+                rate, pktgen_tx = run_experiment(
                     server, pktgen_obj, pkt_s, nb_pkts, cores, queues,
                     fpga=fpga, console=jtag_console, dispatch=dispatch,
                     start_hint=start_hint
@@ -778,10 +816,13 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('  queues:', queues)
                 print('-------------------')
                 print('rate:', rate)
+                print('pktgen tx:', pktgen_tx)
                 print('-------------------')
 
                 with open(results_file, 'a') as f:
-                    f.write(f'{exp_string},{rate}\n')
+                    f.write(f'{exp_string},{rate},{pktgen_tx}\n')
+
+                results_tracker[exp_string] += 1
 
                 finish_time = time.time()
                 run_duration = finish_time - start_time

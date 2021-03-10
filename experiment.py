@@ -521,7 +521,7 @@ class HwPktgen:
         return self.pktgen.get_tx_xput()
 
 
-def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
+def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
                    queues_per_core, fpga=None, console=None, dispatch=False,
                    start_hint=1, packet_gen_max=None, init_ip='192.168.0.0'):
     """Runs an experiment using a packet generator and an application."""
@@ -544,7 +544,7 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
         sw_ssh = get_ssh_client(app_server)
         sw = remote_command(
             sw_ssh,
-            f'{RUN_DISPATCHER_CMD} {nb_cores} {PORT} {nb_rules}',
+            f'{RUN_DISPATCHER_CMD} {nb_cores} {PORT} {nb_rules} {nb_cycles}',
             pty=True
         )
         sw_instances.append(sw)
@@ -554,8 +554,10 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
             sw_ssh = get_ssh_client(app_server)
             sw = remote_command(
                 sw_ssh,
-                f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core}',
-                pty=True
+                f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core} '
+                f'{nb_cycles}',
+                pty=True,
+                print_command=True
             )
             sw_instances.append(sw)
             sw_ssh_clients.append(sw_ssh)
@@ -681,6 +683,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
               help='Specify the number of packets used in each experiment.')
 @click.option('--nb-cores', default=[1], show_default=True, multiple=True,
               type=int, help='Specify the number of cores.')
+@click.option('--nb-cycles', default=[0], show_default=True, multiple=True,
+              type=int, help='Specify the number of cycles to spin for every '
+              'batch.')
 @click.option('--queues-per-core', default=[1], show_default=True, type=int,
               multiple=True, help='Specify the number of queues in each core.')
 @click.option('--results-file', default='results.csv', show_default=True,
@@ -693,7 +698,7 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
               help='Use FPGA packet generator.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
          dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_pkts, nb_cores,
-         queues_per_core, results_file, runs, dispatch, fpga_pktgen):
+         nb_cycles, queues_per_core, results_file, runs, dispatch, fpga_pktgen):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -727,7 +732,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
     results_file += '.csv'
 
-    hints = defaultdict(lambda: 50)
+    hints = defaultdict(lambda: 1)
     results_tracker = defaultdict(int)
 
     # if the results file exists, we continue from where we stopped
@@ -744,8 +749,8 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print(f'hint  {exp_string}: {rate}')
     except FileNotFoundError:
         with open(results_file, 'w') as f:
-            f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,queues,rate,'
-                    'pktgen_tx\n')
+            f.write('dsc_buf_s,pkt_buf_s,batch_s,pkt_s,cores,cycles,queues,'
+                    'rate,pktgen_tx\n')
 
     total_duration = 0
     nb_runs = 0
@@ -755,10 +760,10 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     for _ in range(runs):
         experiments = itertools.product(
             dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_cores,
-            queues_per_core
+            nb_cycles, queues_per_core
         )
         for exp in experiments:
-            dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, queues = exp
+            dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, cycles, queues = exp
             exp_string = ','.join(str(i) for i in exp)
 
             if results_tracker[exp_string] >= runs:
@@ -775,6 +780,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
+                print('  cycles:', cycles)
                 print('  queues:', queues)
 
                 # should_reboot = reboot or (trial > 0)
@@ -790,7 +796,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                     pktgen_obj = get_pktgen_obj()
 
                 rate, pktgen_tx = run_experiment(
-                    server, pktgen_obj, pkt_s, nb_pkts, cores, queues,
+                    server, pktgen_obj, pkt_s, nb_pkts, cores, cycles, queues,
                     fpga=fpga, console=jtag_console, dispatch=dispatch,
                     start_hint=start_hint
                 )
@@ -813,6 +819,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
+                print('  cycles:', cycles)
                 print('  queues:', queues)
                 print('-------------------')
                 print('rate:', rate)

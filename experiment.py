@@ -20,7 +20,7 @@ import click
 import paramiko
 
 from fpga_pkt_gen.frontend.fpga_pktgen import FpgaPktgen
-from helper_scripts.generate_synthetic_trace import generate_pcap
+from fpga_pkt_gen.frontend.generate_synthetic_trace import generate_pcap
 
 EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
 FPGA_PKTGEN_PATH = f'{EVAL_PATH}/fpga_pkt_gen'

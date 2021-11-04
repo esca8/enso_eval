@@ -7,8 +7,8 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 cd $SCRIPT_DIR
 source env.sh
 
-cd $HOME/frontdoor/front_door_rtl/software/fd/kernel/linux/
+cd $HOME/norman/software/fd/kernel/linux/
 sudo ./install
-cd $HOME/frontdoor/front_door_rtl/software
+cd $HOME/norman/software
 make clean
 make DSC_BUF_SIZE=$1 PKT_BUF_SIZE=$2 BATCH_SIZE=$3

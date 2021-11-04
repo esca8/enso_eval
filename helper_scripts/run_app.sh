@@ -13,5 +13,5 @@ NB_RULES=$3
 NB_QUEUES=$4
 NB_CYCLES=$5
 
-cd $HOME/frontdoor/front_door_rtl/software
+cd $HOME/norman/software
 sudo LD_LIBRARY_PATH=./fd ./app $CORE $PORT $NB_RULES $NB_QUEUES $NB_CYCLES

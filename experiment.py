@@ -22,7 +22,7 @@ import paramiko
 from fpga_pkt_gen.frontend.fpga_pktgen import FpgaPktgen
 from fpga_pkt_gen.frontend.generate_synthetic_trace import generate_pcap
 
-EVAL_PATH = '/home/sadok/frontdoor/frontdoor_eval'
+EVAL_PATH = '/home/sadok/norman_eval'
 FPGA_PKTGEN_PATH = f'{EVAL_PATH}/fpga_pkt_gen'
 MAX_NB_PCAP_FLITS = 16384  # applies to FPGA pktgen only
 RESULTS_PATH = '.'

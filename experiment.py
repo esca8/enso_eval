@@ -30,6 +30,7 @@ DEFAULT_FPGA = '1-13'
 DEFAULT_PKTGEN_FPGA = '1-12'
 DEFAULT_DSC_BUF_SIZE = 1024
 DEFAULT_PKT_BUF_SIZE = 4192
+DEFAULT_NB_TX_CREDITS = 1024
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
 DEFAULT_PKT_SIZE = 64
@@ -265,8 +266,8 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
     aux_machine_ssh.close()
 
 
-def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, batch_size,
-          aux_machine, power_cycle=False, reboot=False, fpga=None,
+def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, tx_credits,
+          batch_size, aux_machine, power_cycle=False, reboot=False, fpga=None,
           interactive=False, leave_console_open=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
@@ -319,6 +320,7 @@ def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, batch_size,
     commands = [
         f'set_dsc_buf_size {dsc_buf_size}',
         f'set_pkt_buf_size {pkt_buf_size}',
+        f'set_nb_tx_credits {tx_credits}',
     ]
     run_console_commands(jtag_console, commands, console_pattern='\r\n% ')
 
@@ -675,6 +677,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
 @click.option('--pkt-buf-size', default=[DEFAULT_PKT_BUF_SIZE],
               show_default=True, type=int, multiple=True,
               help='Buffer size used by each software queue.')
+@click.option('--tx-credits', default=[DEFAULT_NB_TX_CREDITS],
+              show_default=True, type=int, multiple=True,
+              help='Set number of in-flight descriptors allowed (credits).')
 @click.option('--batch-size', default=[DEFAULT_BATCH_SIZE], show_default=True,
               type=int, multiple=True, help='Number of packets in a batch.')
 @click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
@@ -697,8 +702,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
 @click.option('--fpga-pktgen/--sw-pktgen', default=False,
               help='Use FPGA packet generator.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
-         dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_pkts, nb_cores,
-         nb_cycles, queues_per_core, results_file, runs, dispatch, fpga_pktgen):
+         dsc_buf_size, pkt_buf_size, tx_credits, batch_size, pkt_size, nb_pkts,
+         nb_cores, nb_cycles, queues_per_core, results_file, runs, dispatch,
+         fpga_pktgen):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -711,9 +717,9 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     if pktgen is None:
         print('Running in interactive mode')
         setup(
-            server, outlet, dsc_buf_size[0], pkt_buf_size[0], batch_size[0],
-            aux_server, power_cycle=power_cycle, reboot=reboot, fpga=fpga,
-            interactive=True
+            server, outlet, dsc_buf_size[0], pkt_buf_size[0], tx_credits[0],
+            batch_size[0], aux_server, power_cycle=power_cycle, reboot=reboot,
+            fpga=fpga, interactive=True
         )
         sys.exit(0)
 
@@ -759,11 +765,12 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
     for _ in range(runs):
         experiments = itertools.product(
-            dsc_buf_size, pkt_buf_size, batch_size, pkt_size, nb_cores,
-            nb_cycles, queues_per_core
+            dsc_buf_size, pkt_buf_size, tx_credits, batch_size, pkt_size,
+            nb_cores, nb_cycles, queues_per_core
         )
         for exp in experiments:
-            dsc_buf_s, pkt_buf_s, batch_s, pkt_s, cores, cycles, queues = exp
+            (dsc_buf_s, pkt_buf_s, tx_cred, batch_s, pkt_s, cores, cycles,
+             queues) = exp
             exp_string = ','.join(str(i) for i in exp)
 
             if results_tracker[exp_string] >= runs:
@@ -777,6 +784,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 print('Running with:')
                 print('  dsc buffer size:', dsc_buf_s)
                 print('  pkt buffer size:', pkt_buf_s)
+                print('  tx credits:', tx_cred)
                 print('  batch size:', batch_s)
                 print('  pkt size:', pkt_s)
                 print('  cores:', cores)
@@ -787,9 +795,9 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 should_reboot = reboot
 
                 jtag_console = setup(
-                    server, outlet, dsc_buf_s, pkt_buf_s, batch_s, aux_server,
-                    power_cycle=power_cycle, reboot=should_reboot, fpga=fpga,
-                    leave_console_open=True
+                    server, outlet, dsc_buf_s, pkt_buf_s, tx_cred, batch_s,
+                    aux_server, power_cycle=power_cycle, reboot=should_reboot,
+                    fpga=fpga, leave_console_open=True
                 )
 
                 if should_reboot:

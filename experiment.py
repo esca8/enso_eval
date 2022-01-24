@@ -539,14 +539,14 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
         app_ssh_client = get_ssh_client(app_server)
         console = launch_console(app_ssh_client, fpga=fpga)
 
-    nb_dest = nb_rules = queues_per_core * nb_cores
+    nb_dest = queues_per_core * nb_cores
     nb_src = nb_cores  # defines number of descriptor queues
 
     if dispatch:
         sw_ssh = get_ssh_client(app_server)
         sw = remote_command(
             sw_ssh,
-            f'{RUN_DISPATCHER_CMD} {nb_cores} {PORT} {nb_rules} {nb_cycles}',
+            f'{RUN_DISPATCHER_CMD} {nb_cores} {PORT} {nb_cycles}',
             pty=True
         )
         sw_instances.append(sw)
@@ -556,7 +556,7 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
             sw_ssh = get_ssh_client(app_server)
             sw = remote_command(
                 sw_ssh,
-                f'{RUN_APP_CMD} {i} {PORT} {nb_rules} {queues_per_core} '
+                f'{RUN_APP_CMD} {i} {PORT} {queues_per_core} '
                 f'{nb_cycles}',
                 pty=True,
                 print_command=True

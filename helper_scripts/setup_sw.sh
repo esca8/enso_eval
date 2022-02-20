@@ -7,7 +7,7 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 cd $SCRIPT_DIR
 source env.sh
 
-cd $HOME/norman/software/fd/kernel/linux/
+cd $HOME/norman/software/norman/kernel/linux/
 sudo ./install
 cd $HOME/norman/software
 make clean

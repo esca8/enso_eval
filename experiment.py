@@ -31,6 +31,7 @@ DEFAULT_PKTGEN_FPGA = '1-12'
 DEFAULT_DSC_BUF_SIZE = 1024
 DEFAULT_PKT_BUF_SIZE = 4192
 DEFAULT_NB_TX_CREDITS = 500
+DEFAULT_ETH_PORT = 1  # Can be 0 or 1.
 DEFAULT_NB_FALLBACK_QUEUES = 0
 DEFAULT_BATCH_SIZE = 64
 DEFAULT_OUTLET = '192.168.1.5'
@@ -268,8 +269,9 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
 
 
 def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, tx_credits,
-          fallback_queues, batch_size, aux_machine, power_cycle=False,
-          reboot=False, fpga=None, interactive=False, leave_console_open=False):
+          ethernet_port, fallback_queues, batch_size, aux_machine,
+          power_cycle=False, reboot=False, fpga=None, interactive=False,
+          leave_console_open=False):
     if fpga is None:
         fpga = DEFAULT_FPGA
 
@@ -322,6 +324,7 @@ def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, tx_credits,
         f'set_dsc_buf_size {dsc_buf_size}',
         f'set_pkt_buf_size {pkt_buf_size}',
         f'set_nb_tx_credits {tx_credits}',
+        f'set_eth_port {ethernet_port}',
         f'set_nb_fallback_queues {fallback_queues}',
     ]
     run_console_commands(jtag_console, commands, console_pattern='\r\n% ')
@@ -497,9 +500,9 @@ class HwPktgen:
             generate_pcap(nb_pcap_pkts, pcap_path, pkt_size, nb_src, nb_dest)
 
         # avoid loading same pcap
-        if self.last_loaded_pcap != pcap_path:
-            self.last_loaded_pcap = pcap_path
-            self.pktgen.load_pcap(pcap_path)
+        # if self.last_loaded_pcap != pcap_path:
+        self.last_loaded_pcap = pcap_path
+        self.pktgen.load_pcap(pcap_path)
 
         self.nb_pcap_iters = int(nb_pkts/nb_pcap_pkts)
         self.pktgen.nb_pcap_iters = self.nb_pcap_iters
@@ -682,6 +685,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
 @click.option('--tx-credits', default=[DEFAULT_NB_TX_CREDITS],
               show_default=True, type=click.IntRange(256, 1000), multiple=True,
               help='Set number of in-flight descriptors allowed (credits).')
+@click.option('--eth-port', default=[DEFAULT_ETH_PORT],
+              show_default=True, type=click.IntRange(0, 1), multiple=True,
+              help='Set Ethernet port to use.')
 @click.option('--fallback-queues', default=[DEFAULT_NB_FALLBACK_QUEUES],
               show_default=True, multiple=True,
               help='Set number of in-flight descriptors allowed (credits).')
@@ -707,9 +713,9 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
 @click.option('--fpga-pktgen/--sw-pktgen', default=False,
               help='Use FPGA packet generator.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
-         dsc_buf_size, pkt_buf_size, tx_credits, fallback_queues, batch_size,
-         pkt_size, nb_pkts, nb_cores, nb_cycles, queues_per_core, results_file,
-         runs, dispatch, fpga_pktgen):
+         dsc_buf_size, pkt_buf_size, tx_credits, eth_port, fallback_queues,
+         batch_size, pkt_size, nb_pkts, nb_cores, nb_cycles, queues_per_core,
+         results_file, runs, dispatch, fpga_pktgen):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -723,7 +729,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
         print('Running in interactive mode')
         setup(
             server, outlet, dsc_buf_size[0], pkt_buf_size[0], tx_credits[0],
-            fallback_queues[0], batch_size[0], aux_server,
+            eth_port[0], fallback_queues[0], batch_size[0], aux_server,
             power_cycle=power_cycle, reboot=reboot, fpga=fpga, interactive=True
         )
         sys.exit(0)
@@ -770,11 +776,11 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
     for _ in range(runs):
         experiments = itertools.product(
-            dsc_buf_size, pkt_buf_size, tx_credits, fallback_queues,
+            dsc_buf_size, pkt_buf_size, tx_credits, eth_port, fallback_queues,
             batch_size, pkt_size, nb_cores, nb_cycles, queues_per_core
         )
         for exp in experiments:
-            (dsc_buf_s, pkt_buf_s, tx_cred, fb_q, batch_s, pkt_s, cores,
+            (dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q, batch_s, pkt_s, cores,
              cycles, queues) = exp
             exp_string = ','.join(str(i) for i in exp)
 
@@ -787,21 +793,26 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 start_hint = hints[exp_string]
                 start_time = time.time()
                 print('Running with:')
-                print('  dsc buffer size:', dsc_buf_s)
-                print('  pkt buffer size:', pkt_buf_s)
-                print('  tx credits:', tx_cred)
-                print('  fallback queues:', fb_q)
-                print('  batch size:', batch_s)
-                print('  pkt size:', pkt_s)
-                print('  cores:', cores)
-                print('  cycles:', cycles)
-                print('  queues:', queues)
+
+                def print_current_experiment():
+                    print('  dsc buffer size:', dsc_buf_s)
+                    print('  pkt buffer size:', pkt_buf_s)
+                    print('  tx credits:', tx_cred)
+                    print('  ethernet port:', eth_p)
+                    print('  fallback queues:', fb_q)
+                    print('  batch size:', batch_s)
+                    print('  pkt size:', pkt_s)
+                    print('  cores:', cores)
+                    print('  cycles:', cycles)
+                    print('  queues:', queues)
+
+                print_current_experiment()
 
                 # should_reboot = reboot or (trial > 0)
                 should_reboot = reboot
 
                 jtag_console = setup(
-                    server, outlet, dsc_buf_s, pkt_buf_s, tx_cred, fb_q,
+                    server, outlet, dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q,
                     batch_s, aux_server, power_cycle=power_cycle,
                     reboot=should_reboot, fpga=fpga, leave_console_open=True
                 )
@@ -828,13 +839,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                 hints[exp_string] = max(rate-2, 1)
 
                 print('Result with:')
-                print('  dsc buffer size:', dsc_buf_s)
-                print('  pkt buffer size:', pkt_buf_s)
-                print('  batch size:', batch_s)
-                print('  pkt size:', pkt_s)
-                print('  cores:', cores)
-                print('  cycles:', cycles)
-                print('  queues:', queues)
+                print_current_experiment()
                 print('-------------------')
                 print('rate:', rate)
                 print('pktgen tx:', pktgen_tx)

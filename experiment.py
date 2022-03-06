@@ -269,7 +269,7 @@ def power_cycle_server(main_server, main_server_outlet_ip, aux_machine):
 
 
 def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, tx_credits,
-          ethernet_port, fallback_queues, batch_size, aux_machine,
+          ethernet_port, fallback_queues, enable_rr, batch_size, aux_machine,
           power_cycle=False, reboot=False, fpga=None, interactive=False,
           leave_console_open=False):
     if fpga is None:
@@ -327,6 +327,10 @@ def setup(server, server_outlet_ip, dsc_buf_size, pkt_buf_size, tx_credits,
         f'set_eth_port {ethernet_port}',
         f'set_nb_fallback_queues {fallback_queues}',
     ]
+
+    if (enable_rr):
+        commands.append('enable_rr')
+
     run_console_commands(jtag_console, commands, console_pattern='\r\n% ')
 
     sw_setup = remote_command(
@@ -691,6 +695,8 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
 @click.option('--fallback-queues', default=[DEFAULT_NB_FALLBACK_QUEUES],
               show_default=True, multiple=True,
               help='Set number of in-flight descriptors allowed (credits).')
+@click.option('--enable-rr/--disable-rr', default=False, show_default=True,
+              help='Enable/Disable packet round robin to fallback queues.')
 @click.option('--batch-size', default=[DEFAULT_BATCH_SIZE], show_default=True,
               type=int, multiple=True, help='Number of packets in a batch.')
 @click.option('--pkt-size', default=[DEFAULT_PKT_SIZE], show_default=True,
@@ -714,8 +720,8 @@ def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
               help='Use FPGA packet generator.')
 def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
          dsc_buf_size, pkt_buf_size, tx_credits, eth_port, fallback_queues,
-         batch_size, pkt_size, nb_pkts, nb_cores, nb_cycles, queues_per_core,
-         results_file, runs, dispatch, fpga_pktgen):
+         enable_rr, batch_size, pkt_size, nb_pkts, nb_cores, nb_cycles,
+         queues_per_core, results_file, runs, dispatch, fpga_pktgen):
     """Run frontdoor experiment.
 
     SERVER is the server that has the FPGA.
@@ -729,8 +735,9 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
         print('Running in interactive mode')
         setup(
             server, outlet, dsc_buf_size[0], pkt_buf_size[0], tx_credits[0],
-            eth_port[0], fallback_queues[0], batch_size[0], aux_server,
-            power_cycle=power_cycle, reboot=reboot, fpga=fpga, interactive=True
+            eth_port[0], fallback_queues[0], enable_rr, batch_size[0],
+            aux_server, power_cycle=power_cycle, reboot=reboot, fpga=fpga,
+            interactive=True
         )
         sys.exit(0)
 
@@ -777,11 +784,12 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     for _ in range(runs):
         experiments = itertools.product(
             dsc_buf_size, pkt_buf_size, tx_credits, eth_port, fallback_queues,
-            batch_size, pkt_size, nb_cores, nb_cycles, queues_per_core
+            enable_rr, batch_size, pkt_size, nb_cores, nb_cycles,
+            queues_per_core
         )
         for exp in experiments:
-            (dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q, batch_s, pkt_s, cores,
-             cycles, queues) = exp
+            (dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q, en_rr, batch_s, pkt_s,
+             cores, cycles, queues) = exp
             exp_string = ','.join(str(i) for i in exp)
 
             if results_tracker[exp_string] >= runs:
@@ -800,6 +808,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                     print('  tx credits:', tx_cred)
                     print('  ethernet port:', eth_p)
                     print('  fallback queues:', fb_q)
+                    print('  enable round robin:', en_rr)
                     print('  batch size:', batch_s)
                     print('  pkt size:', pkt_s)
                     print('  cores:', cores)
@@ -813,7 +822,7 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
                 jtag_console = setup(
                     server, outlet, dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q,
-                    batch_s, aux_server, power_cycle=power_cycle,
+                    en_rr, batch_s, aux_server, power_cycle=power_cycle,
                     reboot=should_reboot, fpga=fpga, leave_console_open=True
                 )
 

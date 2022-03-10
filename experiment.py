@@ -535,9 +535,9 @@ class HwPktgen:
         return self.pktgen.get_tx_xput()
 
 
-def run_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores, nb_cycles,
-                   queues_per_core, fpga=None, console=None, dispatch=False,
-                   start_hint=1, packet_gen_max=None, init_ip='192.168.0.0'):
+def throughput_experiment(app_server, pktgen, pkt_size, nb_pkts, nb_cores,
+                          nb_cycles, queues_per_core, fpga=None, console=None,
+                          dispatch=False, start_hint=1, init_ip='192.168.0.0'):
     """Runs an experiment using a packet generator and an application."""
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -790,11 +790,10 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
     for _ in range(runs):
         experiments = itertools.product(
             dsc_buf_size, pkt_buf_size, tx_credits, eth_port, fallback_queues,
-            desc_per_pkt, enable_rr, batch_size, pkt_size, nb_cores, nb_cycles,
-            queues_per_core
+            batch_size, pkt_size, nb_cores, nb_cycles, queues_per_core
         )
         for exp in experiments:
-            (dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q, dpp, en_rr, batch_s,
+            (dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q, batch_s,
              pkt_s, cores, cycles, queues) = exp
             exp_string = ','.join(str(i) for i in exp)
 
@@ -814,8 +813,6 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
                     print('  tx credits:', tx_cred)
                     print('  ethernet port:', eth_p)
                     print('  fallback queues:', fb_q)
-                    print('  descriptor per packet:', dpp)
-                    print('  enable round robin:', en_rr)
                     print('  batch size:', batch_s)
                     print('  pkt size:', pkt_s)
                     print('  cores:', cores)
@@ -824,22 +821,15 @@ def main(server, pktgen, power_cycle, reboot, fpga, outlet, aux_server,
 
                 print_current_experiment()
 
-                # should_reboot = reboot or (trial > 0)
-                should_reboot = reboot
-
                 jtag_console = setup(
                     server, outlet, dsc_buf_s, pkt_buf_s, tx_cred, eth_p, fb_q,
-                    dpp, en_rr, batch_s, aux_server, power_cycle=power_cycle,
-                    reboot=should_reboot, fpga=fpga, leave_console_open=True
+                    desc_per_pkt, enable_rr, batch_s, aux_server, fpga=fpga,
+                    leave_console_open=True
                 )
 
-                if should_reboot:
-                    pktgen_obj = get_pktgen_obj()
-
-                rate, pktgen_tx = run_experiment(
+                rate, pktgen_tx = throughput_experiment(
                     server, pktgen_obj, pkt_s, nb_pkts, cores, cycles, queues,
-                    fpga=fpga, console=jtag_console, dispatch=dispatch,
-                    start_hint=start_hint
+                    fpga=fpga, console=jtag_console, dispatch=dispatch
                 )
 
                 if rate == 0 and start_hint > 1:

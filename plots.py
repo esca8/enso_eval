@@ -173,18 +173,19 @@ def bar_plot(xlabel, ylabel, xtick_labels, data, fig_name, dest_dir,
 
 
 ranges = {
-    'buf_s': [8191, 16383, 32767],
-    'h_upd': [0],
+    'dsc_buf_s': [256],
+    # 'pkt_buf_s': [1024],
+    'pkt_buf_s': [1024, 4096],
     'batch_s': [32, 64, 128],
     'pkt_s': [64, 128, 256, 512, 1024],
     'cores': [1, 2, 4, 8, 16],
-    'queues': [1, 2, 4, 8, 16],
+    'queues': [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
 }
 
 
 labels = {
-    'buf_s': 'Buffer size (#flits)',
-    'h_upd': 'Head update freq.',
+    'dsc_buf_s': 'Descriptor Buffer size (#descriptors)',
+    'pkt_buf_s': 'Packet Buffer size (#flits)',
     'batch_s': 'Batch size (#pkts)',
     'pkt_s': 'Packet size (bytes)',
     'cores': 'Number of cores',
@@ -199,13 +200,35 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
     data = []
     data_by_z = defaultdict(lambda : defaultdict(list))
 
+    def get_pkt_s(row):
+        if 'pkt_s' in fixed_args:
+            return fixed_args['pkt_s']
+        if x == 'pkt_s':
+            return row[x]
+        if y == 'pkt_s':
+            return row[y]
+        return None
+
+    pktgen_rate_by_pkt_size = {}
+
+    if pktgen is not None:
+        with open(pktgen, newline='') as f:
+            rd = csv.DictReader(f)
+            pktgen_rate_by_pkt_size = {}
+            for row in rd:
+                pktgen_rate_by_pkt_size[int(row['pkt_s'])] = int(row['rate'])
+
     with open(data_file, newline='') as f:
         rd = csv.DictReader(f)
         for row in rd:
             row = {k: int(v) for k, v in row.items()}
             if fixed_args.items() <= row.items():
                 # all the fixed args matched, adding to the index
-                data_by_z[row[z]][row[x]].append(row[y])
+                value = row[y]
+                pkt_s = get_pkt_s(row)
+                if pktgen_rate_by_pkt_size and value > pktgen_rate_by_pkt_size[pkt_s]:
+                    value = pktgen_rate_by_pkt_size[pkt_s]
+                data_by_z[row[z]][row[x]].append(value)
 
     for z_value in ranges[z]:
         medians = []
@@ -224,11 +247,11 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
         data.append(entry)
 
     legend_kwargs = {
-        # 'bbox_to_anchor': (0., 1.02, 1., .102),
-        # 'loc': 'lower left',
-        # 'ncol': 1,
-        # 'mode': "expand",
-        # 'borderaxespad': 0.,
+        'bbox_to_anchor': (0., 1.02, 1., .102),
+        'loc': 'lower left',
+        'ncol': 4,
+        'mode': "expand",
+        'borderaxespad': 0.,
         'title': labels[z]
     }
 
@@ -242,21 +265,14 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
         if pktgen is None:
             return
 
-        with open(pktgen, newline='') as f:
-            rd = csv.DictReader(f)
-            rate_by_pkt_size = {}
-            for row in rd:
-                rate_by_pkt_size[int(row['pkt_s'])] = int(row['rate'])
-
         if x == 'pkt_s':
             pktgen_rate = []
             for pkt_s in ranges['pkt_s']:
-                pktgen_rate.append(rate_by_pkt_size[pkt_s])
+                pktgen_rate.append(pktgen_rate_by_pkt_size[pkt_s])
         else:
-            pktgen_rate = [rate_by_pkt_size[fixed_args['pkt_s']]] * len(ranges[x])
+            pktgen_rate = [pktgen_rate_by_pkt_size[fixed_args['pkt_s']]] * len(ranges[x])
 
         ax.plot(pktgen_rate, label='Packet generator')
-        plt.legend()
 
     bar_plot(
         labels[x], labels[y], ranges[x], data, fig_name, dest_dir,
@@ -281,16 +297,17 @@ def main():
     # plot_nb_rules_increase(destination_dir, False)
 
     data_file = data_dir / 'results.csv'
-    pktgen_file = data_dir / 'pktgen.csv'
+    # pktgen_file = data_dir / 'pktgen.csv'
+    pktgen_file = None
 
-    for pkt_s in ranges['pkt_s']:
-        generic_bar_plot(data_file, dest_dir, 'queues', 'rate', 'batch_s',
-                         h_upd=0, pkt_s=pkt_s, cores=1, buf_s=8191, pktgen=None)
+    # for pkt_s in ranges['pkt_s']:
+    #     generic_bar_plot(data_file, dest_dir, 'queues', 'rate', 'batch_s',
+    #                      h_upd=0, pkt_s=pkt_s, cores=1, buf_s=8191, pktgen=None)
 
-    for batch_s in ranges['batch_s']:
+    for pkt_buf_s in ranges['pkt_buf_s']:
         generic_bar_plot(data_file, dest_dir, 'pkt_s', 'rate', 'queues',
-                         h_upd=0, batch_s=batch_s, cores=1, buf_s=8191,
-                         pktgen=pktgen_file)
+                         pkt_buf_s=pkt_buf_s, cores=1, batch_s=64,
+                         dsc_buf_s=256, pktgen=pktgen_file)
 
 
 if __name__ == "__main__":

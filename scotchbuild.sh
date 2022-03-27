@@ -1,5 +1,10 @@
 #/usr/bin/env bash
 
+if [ "$EUID" -ne 0 ]
+  then echo "Needs to run as root"
+  exit
+fi
+
 echo performance | tee /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 echo performance | tee /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor
 echo performance | tee /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor
@@ -11,8 +16,8 @@ echo performance | tee /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor
 echo performance | tee /sys/devices/system/cpu/cpu8/cpufreq/scaling_governor
 
 # Needed for PCM.
-sudo modprobe msr
+modprobe msr
 
 # Needed for DPDK.
-sudo modprobe uio_pci_generic
-sudo dpdk-devbind.py -b uio_pci_generic 17:00.1
+modprobe uio_pci_generic
+dpdk-devbind.py -b uio_pci_generic 17:00.1

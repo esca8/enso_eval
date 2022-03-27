@@ -1,5 +1,10 @@
 #/usr/bin/env bash
 
+if [ "$EUID" -ne 0 ]
+  then echo "Needs to run as root"
+  exit
+fi
+
 echo performance | tee /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 echo performance | tee /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor
 echo performance | tee /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor

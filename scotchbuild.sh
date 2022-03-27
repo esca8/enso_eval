@@ -18,6 +18,9 @@ echo performance | tee /sys/devices/system/cpu/cpu8/cpufreq/scaling_governor
 # Needed for PCM.
 modprobe msr
 
-# Needed for DPDK.
+# Load Norman kernel module first (This ensures the FPGA will map to /dev/uio0).
+$HOME/norman/software/norman/kernel/linux/load
+
+# Then, do stuff needed for DPDK.
 modprobe uio_pci_generic
 dpdk-devbind.py -b uio_pci_generic 17:00.1

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 import click
+import paramiko
 
 from rich.console import Group
 from rich.live import Live
@@ -25,18 +26,18 @@ from norman.norman_dataplane import NormanDataplane
 PKTGEN_HOSTNAME = 'mxhost'
 DUT_HOSTNAME = 'scotchbuild'
 
-RUN_NORMAN_ECHO_CMD = 'sudo /home/sadok/norman/software/app_event'
-RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = 'sudo /home/sadok/norman/software/app'
-RUN_DPDK_ECHO_CMD = \
-    'sudo /home/sadok/norman_eval/NormanBaseline/build/bin/server'
+NORMAN_PATH = '/home/sadok/norman'
+NORMAN_EVAL_PATH = '/home/sadok/norman_eval'
+
+RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/app_event'
+RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = f'sudo {NORMAN_PATH}/software/app'
+RUN_DPDK_ECHO_CMD = f'sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server'
+
+PCIE_BW_OUT_FILE = '/home/sadok/pcie_out.csv'
+PCIE_BW_COMMAND = (f'sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}')
 
 DPDK_MEM_CHANNELS = 4
 DPDK_DUT_INTERFACE = '17:00.1'
-
-cpu_clocks = [1200000, 1300000, 1500000, 1600000, 1700000, 1800000, 2000000,
-              2100000, 2200000, 2300000, 2500000, 2600000, 2700000, 2800000,
-              3000000, 3100000]
-max_clock = max(cpu_clocks)
 
 
 class Dut:
@@ -63,8 +64,6 @@ class Dut:
             pktgen, pkt_size, max_throughput=max_throughput,
             precision=precision
         )
-        self.stop()
-        self.wait_stop()
         return throughput
 
 
@@ -73,6 +72,12 @@ class MultiCoreDut(Dut):
         raise NotImplementedError
 
     def set_cpu_clock(self, clk_frequency) -> None:
+        raise NotImplementedError
+
+    def get_ssh_client(self) -> paramiko.SSHClient:
+        raise NotImplementedError
+
+    def get_hostname(self) -> str:
         raise NotImplementedError
 
 
@@ -180,7 +185,7 @@ class NormanEchoDut(MultiCoreDut):
             return
 
         for sw_inst in self.sw_instances:
-            sw_inst.send('\x03')  # Ctrl+C.
+            sw_inst.send(b'\x03')  # Ctrl+C.
 
         for sw_inst in self.sw_instances:
             watch_command(sw_inst)
@@ -200,6 +205,12 @@ class NormanEchoDut(MultiCoreDut):
     def wait_stop(self) -> None:
         pass
 
+    def get_ssh_client(self) -> paramiko.SSHClient:
+        return self.dataplane.ssh_client
+
+    def get_hostname(self) -> str:
+        return self.dataplane.host
+
 
 class DpdkEchoDut(MultiCoreDut):
     def __init__(self, hostname: str, cpu_clock: int = 0,
@@ -208,6 +219,7 @@ class DpdkEchoDut(MultiCoreDut):
         self.cpu_clock = cpu_clock
         self.verbose = verbose
         self.core_clocks = {}
+        self.ssh_client = None
 
         self.running = False
 
@@ -226,14 +238,12 @@ class DpdkEchoDut(MultiCoreDut):
             pci_allow_list=DPDK_DUT_INTERFACE
         )
 
-        self.sw_ssh_client = get_ssh_client(self.hostname)
+        ssh_client = self.get_ssh_client()
 
         wait_for_clock = False
         for i in range(nb_cores):
             if self.core_clocks.get(i, None) != self.cpu_clock:
-                set_remote_host_clock(
-                    self.sw_ssh_client, self.cpu_clock, [i]
-                )
+                set_remote_host_clock(ssh_client, self.cpu_clock, [i])
                 self.core_clocks[i] = self.cpu_clock
 
                 wait_for_clock = True
@@ -244,7 +254,7 @@ class DpdkEchoDut(MultiCoreDut):
             time.sleep(5)
 
         self.sw_instance = remote_command(
-            self.sw_ssh_client,
+            ssh_client,
             f'{RUN_DPDK_ECHO_CMD} {dpdk_config} -- '
             f'--q-per-core {queues_per_core}',
             pty=True,
@@ -279,47 +289,61 @@ class DpdkEchoDut(MultiCoreDut):
         if not self.running:
             return
 
-        self.sw_instance.send('\x03')  # Ctrl+C.
+        self.sw_instance.send(b'\x03')  # Ctrl+C.
         watch_command(self.sw_instance, stdout=self.verbose,
                       stderr=self.verbose)
 
-        # Set clocks back to maximum.
-        set_remote_host_clock(self.sw_ssh_client, 0, self.running_cores)
+        ssh_client = self.get_ssh_client()
 
-        self.sw_ssh_client.close()
-        del self.sw_ssh_client
+        # Set clocks back to maximum.
+        set_remote_host_clock(ssh_client, 0, self.running_cores)
+
+        self.close_ssh_client()
 
         self.running = False
 
     def wait_stop(self) -> None:
         pass
 
+    def get_ssh_client(self) -> paramiko.SSHClient:
+        if self.ssh_client is None:
+            self.ssh_client = get_ssh_client(self.hostname)
+        return self.ssh_client
 
-class NormanPktgenWithDutControl(NormanPktgen):
-    def __init__(self, dataplane: NormanDataplane,
-                 dut: Optional[MultiCoreDut] = None,
+    def close_ssh_client(self) -> None:
+        if self.ssh_client is None:
+            return
+        self.ssh_client.close()
+        del self.ssh_client
+        self.ssh_client = None
+
+    def get_hostname(self) -> str:
+        return self.hostname
+
+
+class ConstantFlowsPktgen(NormanPktgen):
+    """Adapts NormanPktgen to always send the same number of flows.
+
+    This is useful when the receiving end uses RSS, as sending a large number
+    of flows avoids inalance due to hash collisions.
+    """
+    def __init__(self, dataplane: NormanDataplane, nb_flows: int,
                  core_id: int = 0, queues: int = 4, multicore: bool = False,
                  rtt: bool = False, rtt_hist: bool = False,
                  rtt_hist_offset: Optional[int] = None,
                  rtt_hist_len: Optional[int] = None,
                  stats_file: Optional[str] = None,
                  hist_file: Optional[str] = None,
-                 verbose: bool = False) -> None:
+                 stats_delay: Optional[int] = None, verbose: bool = False,
+                 check_tx_rate=False) -> None:
         super().__init__(dataplane, core_id, queues, multicore, rtt, rtt_hist,
                          rtt_hist_offset, rtt_hist_len, stats_file, hist_file,
-                         verbose)
-        self.dut = dut
+                         stats_delay, verbose, check_tx_rate)
+        self.nb_flows = nb_flows
 
-    def start(self, throughput: float, nb_pkts: int) -> None:
-        if self.dut is None:
-            raise RuntimeError('Must register DUT')
-        self.dut.restart()
-        return super().start(throughput, nb_pkts)
-
-
-norman_queues_per_core_count = {
-    1: 4, 2: 4, 4: 2, 8: 1, 16: 1
-}
+    def set_params(self, pkt_size: int, nb_src: int, nb_dst: int) -> None:
+        assert(nb_dst <= self.nb_flows)
+        return super().set_params(pkt_size, nb_src, self.nb_flows)
 
 
 class Experiment:
@@ -371,10 +395,6 @@ class ThroughputExperiment(Experiment):
             with open(self.save_name, 'w') as f:
                 f.write(header)
 
-        # HACK
-        if isinstance(pktgen, NormanPktgenWithDutControl):
-            pktgen.dut = dut
-
     def run(self, step_progress: Progress, current_iter: int) -> None:
         experiments = list(itertools.product(
             self.pkt_sizes, self.nb_cores, self.queues_per_core,
@@ -403,6 +423,10 @@ class ThroughputExperiment(Experiment):
             throughput = self.dut.zero_loss_throughput(
                 self.pktgen, pkt_size, precision=self.precision
             )
+
+            self.dut.stop()
+            self.dut.wait_stop()
+
             with open(self.save_name, 'a') as f:
                 f.write(f'{exp_str_with_precision},{throughput}\n')
 
@@ -437,10 +461,6 @@ class LatencyExperiment(Experiment):
         if not self.base_save_name.exists():
             with open(self.base_save_name, 'w') as f:
                 f.write(throughput_header)
-
-        # HACK
-        if isinstance(pktgen, NormanPktgenWithDutControl):
-            pktgen.dut = dut
 
     def _get_save_file_name(self, pkt_size: int, cores: int, q_per_core: int,
                             cpu_clock: int, load: int):
@@ -540,13 +560,105 @@ class LatencyExperiment(Experiment):
         step_progress.update(task_id, visible=False)
 
 
-class PcieBwExperiment(Experiment):
-    def __init__(self, name: str, iterations: int) -> None:
+class MeasureDutExperiment(Experiment):
+    def __init__(self, name: str, iterations: int, base_save_name: Path,
+                 dut: MultiCoreDut, pktgen: NormanPktgen, pkt_sizes: list[int],
+                 nb_cores: list[int], queues_per_core: list[int],
+                 cpu_clocks: list[int],
+                 loads: list[int],
+                 target_duration: int = 20) -> None:
         super().__init__(name, iterations)
+        self.base_save_name = base_save_name
+        self.pktgen = pktgen
+        self.pkt_sizes = pkt_sizes
+        self.nb_cores = nb_cores
+        self.queues_per_core = queues_per_core
+        self.cpu_clocks = cpu_clocks
+        self.loads = loads
+        self.target_duration = target_duration
+        self.dut = dut
+
+        if not self.base_save_name.exists():
+            with open(self.base_save_name, 'w') as f:
+                f.write('pkt_size,nb_cores,queues_per_core,cpu_clock,load,'
+                        'throughput\n')
+
+        assert target_duration > 5
+
+    def _get_save_file_name(self, pkt_size: int, cores: int, q_per_core: int,
+                            cpu_clock: int, load: int):
+        stem = self.base_save_name.stem
+        stem = f'{stem}-{pkt_size}_{cores}_{q_per_core}_{cpu_clock}_{load}'
+        save_name = self.base_save_name.with_stem(stem)
+
+        return save_name
 
     def run(self, step_progress: Progress, current_iter: int) -> None:
-        # sudo ~/pcm/pcm-iio.x 1.0 -csv
-        pass
+        experiments = list(itertools.product(
+            self.pkt_sizes, self.nb_cores, self.queues_per_core,
+            self.cpu_clocks, self.loads
+        ))
+
+        task_id = step_progress.add_task(self.name, total=len(experiments))
+
+        for (pkt_size, cores, q_per_core, cpu_clock, load) in experiments:
+            save_file_name = self._get_save_file_name(
+                    pkt_size, cores, q_per_core, cpu_clock, load)
+
+            exp_str = f'{pkt_size},{cores},{q_per_core},{cpu_clock},{load}'
+
+            if save_file_name.exists():
+                print(f'Skipping: {save_file_name}')
+                step_progress.update(task_id, advance=1)
+                continue
+
+            step_progress.update(task_id, description=f'({exp_str})')
+
+            self.pktgen.set_params(pkt_size, 1, q_per_core * cores)
+
+            self.dut.start(cores, q_per_core)
+            self.dut.wait_ready()
+
+            self.pktgen.start(load, 0)
+            time.sleep(1)
+
+            self.measure_dut(save_file_name)
+
+            self.pktgen.stop()
+            self.dut.stop()
+
+            with open(self.base_save_name, 'a') as f:
+                f.write(f'{exp_str},{self.pktgen.get_rx_throughput()}\n')
+
+            step_progress.update(task_id, advance=1)
+
+        step_progress.update(task_id, visible=False)
+
+    def measure_dut(self, save_file_name):
+        raise NotImplementedError
+
+
+class PcieBwExperiment(MeasureDutExperiment):
+    def measure_dut(self, save_file_name):
+        ssh_client = get_ssh_client(self.dut.get_hostname())
+
+        cmd = remote_command(ssh_client, PCIE_BW_COMMAND, pty=True)
+        time.sleep(self.target_duration)
+        cmd.send(b'\x03')  # Ctrl+C.
+
+        watch_command(cmd)
+
+        ssh_client.close()
+        del ssh_client
+
+        download_file(self.dut.get_hostname(), PCIE_BW_OUT_FILE,
+                      save_file_name)
+
+        # Remove null bytes from file.
+        with open(save_file_name, 'rb') as f:
+            data = f.read()
+        with open(save_file_name, 'wb') as f:
+            f.write(data.replace(b'\x00', b''))
 
 
 class ExperimentTracker:
@@ -599,12 +711,24 @@ class ExperimentTracker:
                 self.overall_progress.update(overall_task_id, advance=1)
 
             self.overall_progress.update(
-                overall_task_id, description="[bold green] All done!"
+                overall_task_id, description='[bold green] All done!'
             )
 
 
+# cpu_clocks = [1200000, 1300000, 1500000, 1600000, 1700000, 1800000, 2000000,
+#               2100000, 2200000, 2300000, 2500000, 2600000, 2700000, 2800000,
+#               3000000, 3100000]
+cpu_clocks = [1200000, 1600000, 2000000, 2300000, 2700000, 3100000]
+max_clock = max(cpu_clocks)
+
 throughput_loads_gbps = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100]
 throughput_loads = [load * 1_000_000_000 for load in throughput_loads_gbps]
+
+# Packet sizes to be used according to RFC 2544.
+# pkt_sizes = [64, 128, 256, 512, 1024, 1280, 1518]
+pkt_sizes = [64, 128, 256, 512, 1024, 1518]
+
+iterations = 5
 
 
 def norman_experiments(data_dir: Path,
@@ -618,31 +742,30 @@ def norman_experiments(data_dir: Path,
                                 verbose=True, load_bitstream=load_bitstream,
                                 skip_config=skip_config)
 
-    # pktgen = NormanPktgenWithDutControl(pktgen_dp, verbose=True)
-    pktgen = NormanPktgen(pktgen_dp, multicore=False, verbose=True,
+    pktgen = NormanPktgen(pktgen_dp, multicore=True, verbose=True,
                           check_tx_rate=True)
 
     experiments: list[Experiment] = [
-        # ThroughputExperiment(
-        #     'Norman throughput vs. pkt size',
-        #     iterations=10,
-        #     save_name=data_dir / Path('norman_throughput.csv'),
-        #     dut=NormanEchoDut(dut_dp),
-        #     pktgen=pktgen,
-        #     pkt_sizes=[64, 128, 256, 512, 1024],
-        #     nb_cores=[1],
-        #     queues_per_core=[4],
-        #     cpu_clocks=[max_clock],
-        #     precision=100_000_000
-        # ),
+        PcieBwExperiment(
+            'Norman PCIe bandwidth',
+            iterations=1,
+            base_save_name=data_dir / Path('norman_pcie_bw.csv'),
+            dut=NormanEchoDut(dut_dp),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
+            queues_per_core=[4],
+            cpu_clocks=[max_clock],
+            loads=[100_000_000_000],
+            target_duration=30
+        ),
         ThroughputExperiment(
             'Norman throughput vs. clock frequency',
-            iterations=10,
+            iterations=iterations,
             save_name=data_dir / Path('norman_throughput.csv'),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
-            # pkt_sizes=[64, 128, 256, 512, 1024],
-            pkt_sizes=[64],
+            pkt_sizes=pkt_sizes,
             nb_cores=[1],
             queues_per_core=[4],
             cpu_clocks=cpu_clocks,
@@ -650,11 +773,11 @@ def norman_experiments(data_dir: Path,
         ),
         ThroughputExperiment(
             'Norman throughput vs. cores',
-            iterations=10,
+            iterations=iterations,
             save_name=data_dir / Path('norman_throughput.csv'),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
-            pkt_sizes=[64],
+            pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
             queues_per_core=[2, 4],
             cpu_clocks=[max_clock],
@@ -662,19 +785,55 @@ def norman_experiments(data_dir: Path,
         ),
         ThroughputExperiment(
             'Norman throughput vs. pkt queues',
-            iterations=10,
+            iterations=iterations,
             save_name=data_dir / Path('norman_throughput.csv'),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
-            pkt_sizes=[64],
+            pkt_sizes=pkt_sizes,
             nb_cores=[1],
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
             cpu_clocks=[max_clock],
             precision=100_000_000
         ),
+        ThroughputExperiment(
+            'Norman throughput vs. pkt queues (2 cores)',
+            iterations=iterations,
+            save_name=data_dir / Path('norman_throughput.csv'),
+            dut=NormanEchoDut(dut_dp),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[2],
+            queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512],
+            cpu_clocks=[max_clock],
+            precision=100_000_000
+        ),
+        ThroughputExperiment(
+            'Norman throughput vs. pkt queues (4 cores)',
+            iterations=iterations,
+            save_name=data_dir / Path('norman_throughput.csv'),
+            dut=NormanEchoDut(dut_dp),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[4],
+            queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256],
+            cpu_clocks=[max_clock],
+            precision=100_000_000
+        ),
+        ThroughputExperiment(
+            'Norman throughput vs. pkt queues (8 cores)',
+            iterations=iterations,
+            save_name=data_dir / Path('norman_throughput.csv'),
+            dut=NormanEchoDut(dut_dp),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[8],
+            queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128],
+            cpu_clocks=[max_clock],
+            precision=100_000_000
+        ),
         # ThroughputExperiment(
         #     'Norman (many dsc queues) throughput vs. pkt queues',
-        #     iterations=10,
+        #     iterations=iterations,
         #     save_name=data_dir / Path('norman_mult_dsc_queue_throughput.csv'),
         #     dut=NormanEchoDut(dut_dp, many_dsc_queues=True),
         #     pktgen=pktgen,
@@ -686,11 +845,11 @@ def norman_experiments(data_dir: Path,
         # ),
         LatencyExperiment(
             'Norman RTT vs. load',
-            iterations=10,
+            iterations=1,
             base_save_name=data_dir / Path('norman_hist.csv'),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
-            pkt_sizes=[64],
+            pkt_sizes=[64, 128, 256, 512, 1024, 1518],
             nb_cores=[1],
             queues_per_core=[4],
             cpu_clocks=[max_clock],
@@ -698,7 +857,7 @@ def norman_experiments(data_dir: Path,
         ),
         LatencyExperiment(
             'Norman (desc per pkt) RTT vs. load',
-            iterations=10,
+            iterations=1,
             base_save_name=data_dir / Path('norman_desc_per_pkt_hist.csv'),
             dut=NormanEchoDut(dut_dp, desc_per_pkt=True),
             pktgen=pktgen,
@@ -708,7 +867,7 @@ def norman_experiments(data_dir: Path,
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True
-        )
+        ),
     ]
 
     return experiments
@@ -717,20 +876,34 @@ def norman_experiments(data_dir: Path,
 def dpdk_experiments(data_dir: Path, load_bitstream: bool,
                      dpdk_type: str) -> list[Experiment]:
     skip_config = not load_bitstream
-    pktgen_dp = NormanDataplane('1-13', PKTGEN_HOSTNAME, '/home/sadok/norman',
+    pktgen_dp = NormanDataplane('1-12', PKTGEN_HOSTNAME, '/home/sadok/norman',
                                 verbose=True, load_bitstream=load_bitstream,
                                 skip_config=skip_config)
-    pktgen = NormanPktgen(pktgen_dp, multicore=False, verbose=True)
+
+    # We use a fixed large number of flows to make good use of RSS.
+    pktgen = ConstantFlowsPktgen(pktgen_dp, 1024, multicore=True, verbose=True)
 
     experiments: list[Experiment] = [
+        PcieBwExperiment(
+            'DPDK PCIe bandwidth',
+            iterations=1,
+            base_save_name=data_dir / Path(f'dpdk_{dpdk_type}_pcie_bw.csv'),
+            dut=DpdkEchoDut(DUT_HOSTNAME),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
+            queues_per_core=[1],
+            cpu_clocks=[max_clock],
+            loads=[100_000_000_000],
+            target_duration=30
+        ),
         ThroughputExperiment(
             'DPDK throughput vs. clock frequency',
-            iterations=10,
+            iterations=iterations,
             save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
-            # pkt_sizes=[64, 128, 256, 512, 1024],
-            pkt_sizes=[64],
+            pkt_sizes=pkt_sizes,
             nb_cores=[1],
             queues_per_core=[1],
             cpu_clocks=cpu_clocks,
@@ -738,7 +911,7 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
         ),
         ThroughputExperiment(
             'DPDK throughput vs. cores',
-            iterations=10,
+            iterations=iterations,
             save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
@@ -748,23 +921,11 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             precision=100_000_000
         ),
-        # ThroughputExperiment(
-        #     'DPDK throughput vs. pkt size',
-        #     iterations=10,
-        #     save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
-        #     dut=DpdkEchoDut(DUT_HOSTNAME),
-        #     pktgen=pktgen,
-        #     pkt_sizes=[64, 128, 256, 512, 1024],
-        #     nb_cores=[1],
-        #     queues_per_core=[4],
-        #     cpu_clocks=[max_clock],
-        #     precision=100_000_000
-        # ),
         LatencyExperiment(
             'DPDK RTT vs. load',
-            iterations=10,
+            iterations=1,
             base_save_name=data_dir / Path(f'dpdk_{dpdk_type}_hist.csv'),
-            dut=DpdkEchoDut(DUT_HOSTNAME, verbose=True),
+            dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1],
@@ -772,7 +933,7 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True
-        )
+        ),
     ]
 
     return experiments
@@ -781,8 +942,7 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
 @click.command()
 @click.argument('data_dir')
 @click.option('--load-bitstream/--no-load-bitstream', default=True,
-              show_default=True,
-              help='Enable/Disable packet FPGA bitstream reload.')
+              show_default=True, help='Enable/Disable FPGA bitstream reload.')
 @click.option('--dpdk', type=click.Choice(['e810'], case_sensitive=False),
               help='Run experiments for Norman (default) or DPDK.')
 def main(data_dir, load_bitstream, dpdk):

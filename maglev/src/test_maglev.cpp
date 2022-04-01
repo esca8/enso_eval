@@ -147,7 +147,7 @@ void check_distribution() {
 }
 
 void check_time() {
-  const uint64_t nb_trials = 1 << 30;
+  const uint64_t nb_trials = 1 << 25;
   const uint32_t nb_reps = 10;
   const uint32_t nb_backends = 1000;
 

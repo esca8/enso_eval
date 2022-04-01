@@ -104,13 +104,14 @@ class NopDut(MultiCoreDut):
 class NormanEchoDut(MultiCoreDut):
     def __init__(self, dataplane: NormanDataplane, desc_per_pkt: bool = False,
                  cpu_clock: int = 0, nb_cycles: int = 0, port: int = 80,
-                 many_dsc_queues: bool = False) -> None:
+                 many_dsc_queues: bool = False, verbose: bool = False) -> None:
         self.dataplane = dataplane
         self.desc_per_pkt = desc_per_pkt
         self.cpu_clock = cpu_clock
         self.nb_cycles = nb_cycles
         self.port = port
         self.many_dsc_queues = many_dsc_queues
+        self.verbose = verbose
         self.core_clocks = {}
 
         self.sw_instances = []
@@ -173,8 +174,8 @@ class NormanEchoDut(MultiCoreDut):
             raise RuntimeError('Program did not start')
 
         for sw_inst in self.sw_instances:
-            watch_command(sw_inst, keyboard_int=self.stop,
-                          stop_pattern='Starting...')
+            watch_command(sw_inst, keyboard_int=self.stop, stdout=self.verbose,
+                          stderr=self.verbose, stop_pattern='Starting...')
 
             # If a sw instance already finished, something wrong happened.
             if sw_inst.exit_status_ready():
@@ -188,7 +189,7 @@ class NormanEchoDut(MultiCoreDut):
             sw_inst.send(b'\x03')  # Ctrl+C.
 
         for sw_inst in self.sw_instances:
-            watch_command(sw_inst)
+            watch_command(sw_inst, stdout=self.verbose, stderr=self.verbose)
 
         # Set clocks back to maximum.
         set_remote_host_clock(
@@ -564,9 +565,8 @@ class MeasureDutExperiment(Experiment):
     def __init__(self, name: str, iterations: int, base_save_name: Path,
                  dut: MultiCoreDut, pktgen: NormanPktgen, pkt_sizes: list[int],
                  nb_cores: list[int], queues_per_core: list[int],
-                 cpu_clocks: list[int],
-                 loads: list[int],
-                 target_duration: int = 20) -> None:
+                 cpu_clocks: list[int], loads: list[int],
+                 target_duration: int = 20, verbose: bool = False) -> None:
         super().__init__(name, iterations)
         self.base_save_name = base_save_name
         self.pktgen = pktgen
@@ -576,6 +576,7 @@ class MeasureDutExperiment(Experiment):
         self.cpu_clocks = cpu_clocks
         self.loads = loads
         self.target_duration = target_duration
+        self.verbose = verbose
         self.dut = dut
 
         if not self.base_save_name.exists():
@@ -646,7 +647,7 @@ class PcieBwExperiment(MeasureDutExperiment):
         time.sleep(self.target_duration)
         cmd.send(b'\x03')  # Ctrl+C.
 
-        watch_command(cmd)
+        watch_command(cmd, stdout=self.verbose, stderr=self.verbose)
 
         ssh_client.close()
         del ssh_client

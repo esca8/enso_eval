@@ -11,10 +11,10 @@ link_libraries(${dpdk_LIBRARIES})
 # Includes
 include_directories(.)
 
-# add_executable(
-#     dpdk_maglev
-#     dpdk_maglev.cpp
-# )
+add_executable(
+    dpdk_maglev
+    dpdk_maglev.cpp
+)
 
 # add_executable(
 #     norman_maglev

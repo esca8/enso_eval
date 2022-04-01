@@ -1,12 +1,3 @@
-# cmake_minimum_required(VERSION 3.5)
-# project(Maglev)
-
-# set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
-# find_package(dpdk REQUIRED)
-
-# # Sources
-# add_subdirectory(src)
-
 
 cmake_minimum_required(VERSION 3.5)
 project(Maglev)
@@ -28,9 +19,6 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # DPDK
 set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 find_package(dpdk REQUIRED)
-
-# # Includes
-# include_directories(.)
 
 # Sources
 add_subdirectory(src)

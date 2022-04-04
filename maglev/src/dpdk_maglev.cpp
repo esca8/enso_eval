@@ -11,6 +11,7 @@
 
 #include <rte_common.h>
 #include <rte_eal.h>
+#include <rte_errno.h>
 #include <rte_ethdev.h>
 #include <rte_cycles.h>
 #include <rte_lcore.h>
@@ -29,16 +30,12 @@
 // Uncomment to save extended stats.
 // #define SAVE_STATS
 
-// These values are for a single RX and a single TX queue. With more queues we
-// scale down the RX ring size and scale up the TX ring size.
-#define RX_RING_SIZE 4096
-#define TX_RING_SIZE 1024
+#define RX_RING_SIZE 4048
+#define TX_RING_SIZE 4048
 
 #define MIN_NUM_MBUFS 8192
 #define MBUF_CACHE_SIZE 250
 #define BURST_SIZE 64
-#define X_RX_RING_SIZE (4 * BURST_SIZE)
-#define X_TX_RING_SIZE (4 * BURST_SIZE)
 
 #define CMD_OPT_HELP "help"
 #define CMD_OPT_Q_PER_CORE "q-per-core"
@@ -144,9 +141,8 @@ static inline int port_init(uint16_t port, struct rte_mempool *mbuf_pool,
   port_conf.txmode.mq_mode = ETH_MQ_TX_NONE; /* Disable DCB and VMDQ */
   port_conf.intr_conf = {0, 0, 0}; // Disable interrupts
 
-  // const uint16_t rx_rings = 1, tx_rings = 1;
-  uint16_t nb_rxd = RX_RING_SIZE / rx_rings;
-  uint16_t nb_txd = TX_RING_SIZE * rx_rings;
+  uint16_t nb_rxd = RX_RING_SIZE;
+  uint16_t nb_txd = TX_RING_SIZE;
   int retval;
   uint16_t q;
   struct rte_eth_dev_info dev_info;
@@ -236,6 +232,11 @@ static int lcore_work(void* arg)
     backend_ips.push_back(init_ip + i);
   }
   Maglev maglev(backend_ips);
+  int ret = maglev.setup();
+  if (ret) {
+    rte_exit(EXIT_FAILURE, "Issue setting up maglev : \"%s\"\n",
+             rte_strerror(ret));
+  }
 
   uint64_t* rx_stats = (uint64_t*) rte_zmalloc(
     "rx_stats", nb_queues * 8, RTE_CACHE_LINE_SIZE);

@@ -14,6 +14,7 @@
 #include <sched.h>
 #include <pthread.h>
 
+#include <rte_errno.h>
 #include <rte_ip.h>
 
 #include "norman/socket.h"
@@ -97,6 +98,12 @@ int main(int argc, char** argv)
       backend_ips.push_back(init_ip + i);
     }
     Maglev maglev(backend_ips);
+    int ret = maglev.setup();
+    if (ret) {
+      std::cerr << "Issue setting up maglev: \"" << rte_strerror(ret) << "\""
+                << std::endl;
+      exit(3);
+    }
 
     setup_done = 1;
 

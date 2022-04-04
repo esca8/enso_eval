@@ -10,18 +10,20 @@
 #include <vector>
 
 #include <rte_common.h>
+#include <rte_errno.h>
 #include <rte_ether.h>
 #include <rte_fbk_hash.h>
 #include <rte_ip.h>
 #include <rte_jhash.h>
-#include <rte_lcore.h>
 #include <rte_vect.h>
 
+#include <iostream>
 
 /**
  * @brief Maglev load balacer.
  * 
- * Must call `rte_eal_init` before instantiating this class.
+ * Must call DPDK function `rte_eal_init` before instantiating this class and
+ * the `setup()` method before using it.
  */
 class Maglev {
  public:
@@ -37,18 +39,6 @@ class Maglev {
     for (uint32_t i = 0; i < kSize; ++i) {
       hash_table_[i] = 0xffff;
     }
-
-    struct rte_fbk_hash_params hash_params;
-    hash_params.name = "hash_cache";
-    hash_params.entries = 1024;
-    hash_params.entries_per_bucket = kEntriesPerBucket;
-    hash_params.socket_id = rte_socket_id();
-    hash_params.hash_func = NULL;
-    hash_params.init_val = 0;
-    ht_ = rte_fbk_hash_create(&hash_params);
-    
-    generate_permutations();
-    populate();
 
 #ifndef DISABLE_ASSERT
     // Sanity check.
@@ -67,6 +57,36 @@ class Maglev {
   ~Maglev() {
     rte_fbk_hash_free(ht_);
     delete [] backend_ips_;
+  }
+
+  int setup() {
+    struct rte_fbk_hash_params hash_params;
+    char hash_name[50];
+
+    int lcore_id = sched_getcpu();
+    if (lcore_id < 0) {
+      return errno;
+    }
+
+    snprintf(hash_name, 50, "hash_cache%03u", lcore_id);
+
+    hash_params.name = hash_name;
+    hash_params.entries = 1024;
+    hash_params.entries_per_bucket = kEntriesPerBucket;
+    hash_params.socket_id = rte_socket_id();
+    hash_params.hash_func = NULL;
+    hash_params.init_val = 0;
+
+    ht_ = rte_fbk_hash_create(&hash_params);
+
+    if (ht_ == NULL) {
+      return rte_errno;
+    }
+    
+    generate_permutations();
+    populate();
+
+    return 0;
   }
 
   __rte_always_inline void lookup(uint8_t* pkt) {

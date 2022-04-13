@@ -108,9 +108,10 @@ style = {
 
     # Font.
     # 'font.family': 'sans-serif',
-    'font.family': 'Times New Roman',
+    # 'font.family': 'Times New Roman',
+    'font.family': 'serif',
     'font.size': doc.scriptsize,
-    'axes.labelsize': doc.scriptsize,
+    'axes.labelsize': doc.small,
     'legend.fontsize': doc.scriptsize,
     'xtick.labelsize': doc.scriptsize,
     'ytick.labelsize': doc.scriptsize,
@@ -119,7 +120,12 @@ style = {
 
     'figure.dpi': 1000,
 
-    'text.usetex': True
+    'text.usetex': True,
+    'text.latex.preamble': """
+        \\usepackage[tt=false,type1=true]{libertine}
+        \\usepackage[varqu]{zi4}
+        \\usepackage[libertine]{newtxmath}
+    """,
 }
 
 
@@ -611,7 +617,8 @@ def plot_throughput_vs_cycles(data_dir: Path, dest_dir: Path) -> None:
         },
     }
 
-    pkt_sizes = [64, 128, 256, 512, 1024, 1518]
+    # pkt_sizes = [64, 128, 256, 512, 1024, 1518]
+    pkt_sizes = [64, 1518]
     all_cycles = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
 
     for base_config_key, (config_name, config_file) in base_configs.items():
@@ -1075,7 +1082,7 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
         data.append(config_summary)
 
     xtick_labels = nb_cores_list
-    bar_plot('Number of cores', 'PCIe Bandwidth (Gbps)', xtick_labels, data,
+    bar_plot('Number of cores', 'PCIe bandwidth (Gbps)', xtick_labels, data,
              'pcie_bw', dest_dir, set_figsize=figsize,
              legend_kwargs={'loc': 'lower right', 'ncol': 2})
 
@@ -1296,9 +1303,9 @@ def main(data_dir, plot_dir, pick):
             plot_rate_vs_cores_vs_pkt_sizes_multi_plot,
             plot_maglev,
             plot_throughput_vs_cpu_clock,
-            plot_throughput_vs_cycles,
+            # plot_throughput_vs_cycles,
             plot_rtt_vs_load,
-            plot_rtt_vs_load_lat_opt,
+            # plot_rtt_vs_load_lat_opt,
             plot_pcie_bw,
             plot_rtt_vs_load_reactive_desc,
             plot_rate_vs_nb_pkt_queues,

@@ -260,6 +260,8 @@ def __generic_plot_rate_vs_cores(data_dir: Path, dest_dir: Path,
             'errors': rate_errors,
             'label': label
         }
+
+        print(config_summary)
         data.append(config_summary)
 
     sec_y_scal_factor = ((64 + 20) * 8) / 1e3
@@ -998,25 +1000,42 @@ def plot_rtt_vs_load_lat_opt(data_dir: Path, dest_dir: Path):
 def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
     configs = {
         'norman': (
-            SYSTEM_NAME,
+            SYSTEM_NAME_SHORT,
             'norman_pcie_bw-64_{cores}_4_3100000_100000000000.csv',
             'Socket0,IIO Stack 2 - PCIe1,Part0 (1st x16/x8/x4),'
         ),
-        'e810': (
+        'dpdk_e810': (
             'E810',
             'dpdk_e810_pcie_bw-64_{cores}_1_3100000_100000000000.csv',
             'Socket0,IIO Stack 1 - PCIe0,Part0 (1st x16/x8/x4),'
         )
     }
 
+    pcie_bw_names = {
+        'norman': f'{SYSTEM_NAME_SHORT} Goodput',
+        'dpdk_e810': 'E810 Goodput'
+    }
+
     nb_cores_list = [1, 2, 4, 8]
+    goodput_by_cores = defaultdict(dict)
     data = []
 
-    for _, (label, config_file_pattern, line_start) in configs.items():
+    for name, (label, config_file_pattern, line_start) in configs.items():
         dma_rd_medians = []
         dma_wr_medians = []
         dma_rd_errors = []
         dma_wr_errors = []
+
+        with open(data_dir / f'{name}_pcie_bw.csv', newline='') as f:
+            rd = csv.DictReader(f)
+            for row in rd:
+                nb_cores = int(row['nb_cores'])
+                pkt_size = int(row['pkt_size'])
+                assert(pkt_size == 64)
+
+                throughput_gbps = float(row['throughput']) / 1e9
+                goodput_gbps = throughput_gbps * 64 / 84
+                goodput_by_cores[name][nb_cores] = goodput_gbps
 
         for nb_cores in nb_cores_list:
             config_file = config_file_pattern.replace('{cores}', str(nb_cores))
@@ -1082,9 +1101,24 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
         data.append(config_summary)
 
     xtick_labels = nb_cores_list
-    bar_plot('Number of cores', 'PCIe bandwidth (Gbps)', xtick_labels, data,
-             'pcie_bw', dest_dir, set_figsize=figsize,
-             legend_kwargs={'loc': 'lower right', 'ncol': 2})
+
+    fig_name = 'pcie_bw'
+    fig, ax = plt.subplots()
+
+    bar_subplot(ax, 'Number of cores', 'PCIe bandwidth (Gbps)', xtick_labels,
+                data)
+
+    for label, tpt_by_cores in goodput_by_cores.items():
+        y = [tpt_by_cores[c] for c in nb_cores_list]
+        ax.plot([str(c) for c in nb_cores_list], y, label=pcie_bw_names[label])
+
+    ax.legend(loc='lower right', ncol=3)
+
+    fig.set_size_inches(*figsize)
+    fig.tight_layout(pad=0.1)
+
+    plt.savefig(dest_dir / f'{fig_name}.pdf')
+    plt.savefig(dest_dir / f'{fig_name}.png')
 
 
 def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:

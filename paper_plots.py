@@ -110,11 +110,11 @@ style = {
     # 'font.family': 'sans-serif',
     # 'font.family': 'Times New Roman',
     'font.family': 'serif',
-    'font.size': doc.scriptsize,
+    'font.size': doc.footnotesize,
     'axes.labelsize': doc.small,
-    'legend.fontsize': doc.scriptsize,
-    'xtick.labelsize': doc.scriptsize,
-    'ytick.labelsize': doc.scriptsize,
+    'legend.fontsize': doc.footnotesize,
+    'xtick.labelsize': doc.footnotesize,
+    'ytick.labelsize': doc.footnotesize,
 
     'patch.linewidth': 0.2,
 
@@ -211,7 +211,7 @@ def __generic_plot_rate_vs_cores(data_dir: Path, dest_dir: Path,
                                  data_filter: dict[str, dict[str, str]],
                                  fig_name: str, legend_kwargs,
                                  use_rates: bool = False,
-                                 use_throughput=True,
+                                 use_throughput=True, set_figsize=None,
                                  show_eth_line_on_legend=True) -> None:
     nb_cores_list = [1, 2, 4, 8]
     data = []
@@ -268,7 +268,7 @@ def __generic_plot_rate_vs_cores(data_dir: Path, dest_dir: Path,
 
     def add_eth_line(fig, ax):
         if show_eth_line_on_legend:
-            label = '100\\,Gb Ethernet'
+            label = '100\\,Gb Eth.'
         else:
             label = None
         ax.axhline(y=148.8, color='r', linestyle='--', lw=0.5, label=label)
@@ -291,7 +291,7 @@ def __generic_plot_rate_vs_cores(data_dir: Path, dest_dir: Path,
 
     xtick_labels = nb_cores_list
     bar_plot('Number of cores', y_label, xtick_labels, data, fig_name,
-             dest_dir, set_figsize=figsize, legend_kwargs=legend_kwargs,
+             dest_dir, set_figsize=set_figsize, legend_kwargs=legend_kwargs,
              **kwargs)
 
 
@@ -316,9 +316,10 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
         }
     }
     __generic_plot_rate_vs_cores(data_dir, dest_dir, configs, data_filter,
-                                 'rate_vs_cores',
+                                 'rate_vs_cores', set_figsize=figsize_third,
                                  legend_kwargs={'loc': 'lower right', 'ncol': 3},
-                                 use_rates=True, use_throughput=False)
+                                 use_rates=True, use_throughput=False,
+                                 show_eth_line_on_legend=False)
 
 
 def plot_rate_vs_cores_vs_pkt_sizes(data_dir: Path, dest_dir: Path) -> None:
@@ -442,7 +443,7 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(data_dir: Path,
             title = f'{nb_cores} cores'
         bar_subplot(ax, 'Packet size (bytes)', ylabel, pkt_sizes, data)
 
-        ax.annotate(title, xy=(0.02, 0.88), xycoords="axes fraction",
+        ax.annotate(title, xy=(0.02, 0.85), xycoords="axes fraction",
                     horizontalalignment="left", verticalalignment="bottom")
 
         ax.set_ylim(0, 120)
@@ -452,10 +453,10 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(data_dir: Path,
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc='lower right', ncol=2,
-               bbox_to_anchor=(0, 0.845, 1, 1))
+               bbox_to_anchor=(0, 0.825, 1, 1))
 
     # We need to leave space for the legend on top.
-    fig.tight_layout(rect=(0, 0, 1, 0.87), pad=0.0)
+    fig.tight_layout(rect=(0, 0, 1, 0.84), pad=0.0)
 
     plt.savefig(dest_dir / f'{fig_name}.pdf')
     plt.savefig(dest_dir / f'{fig_name}.png')
@@ -591,6 +592,9 @@ def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
 
         ax.set_xlabel('CPU clock (GHz)')
         ax.set_ylabel('Throughput (Gbps)')
+
+        ax.tick_params('y', length=0)
+        ax.tick_params('x', length=0)
 
         plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
         fig.tight_layout(pad=tight_layout_pad)
@@ -763,6 +767,8 @@ def _generic_subplot_rtt_vs_load(ax, data_dir: Path,
                     label=f'{label} 50\\textsuperscript{{th}} pctl.')
 
     ax.set_ylim(0, 50)
+    ax.tick_params('y', length=0)
+    ax.tick_params('x', length=0)
 
     ax.set_xlabel('Offered load (Gbps)')
     ax.set_ylabel(r"Latency ({\textmu}s)")
@@ -969,9 +975,13 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
         )
         ax.set_ylabel(None)
         ax.tick_params('y', length=0)
-        ax.annotate(f'{pkt_size}B packets', xy=(0.01, 0.88),
+        ax.tick_params('x', length=0)
+        ax.annotate(f'{pkt_size}B packets', xy=(0.01, 0.85),
                     xycoords="axes fraction", horizontalalignment="left",
                     verticalalignment="bottom")
+
+    axes[0].set_xticks([0, 25, 50, 75, 100])
+    axes[1].set_xticks([0, 25, 50, 75, 100])
 
     axes[0].set_ylabel(r"Latency ({\textmu}s)")
     axes[0].set_yticks([0, 10, 20, 30, 40, 50])
@@ -984,10 +994,10 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
         for lb in labels
     ]
     fig.legend(handles, labels, loc='lower right', ncol=2,
-               bbox_to_anchor=(0, 0.76, 1, 1))
+               bbox_to_anchor=(0, 0.72, 1, 1))
 
     # We need to leave space for the legend on top.
-    fig.tight_layout(rect=(0, 0, 1, 0.8), pad=0.0)
+    fig.tight_layout(rect=(0, 0, 1, 0.76), pad=0.0)
 
     plt.savefig(dest_dir / f'{fig_name}.pdf')
     plt.savefig(dest_dir / f'{fig_name}.png')
@@ -1110,6 +1120,7 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
 
     for label, tpt_by_cores in goodput_by_cores.items():
         y = [tpt_by_cores[c] for c in nb_cores_list]
+        print(label, y)
         ax.plot([str(c) for c in nb_cores_list], y, label=pcie_bw_names[label])
 
     ax.legend(loc='lower right', ncol=3)
@@ -1148,9 +1159,21 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
         },
     }
 
-    _generic_plot_rtt_vs_load(data_dir, dest_dir, configs, data_filter,
-                              fig_name, legend_kwargs={'loc': 'lower right'},
-                              plot_p50=True, plot_p99=True)
+    fig, ax = plt.subplots()
+    fig.set_size_inches(width, height*0.8)
+
+    _generic_subplot_rtt_vs_load(ax, data_dir, configs, data_filter,
+                                 plot_p50=True, plot_p99=True)
+
+    plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+
+    ax.set_xticks([0, 25, 50, 75, 100])
+    ax.set_yticks([0, 10, 20, 30, 40, 50])
+
+    fig.tight_layout(pad=tight_layout_pad)
+
+    plt.savefig(dest_dir / f'{fig_name}.pdf')
+    plt.savefig(dest_dir / f'{fig_name}.png')
 
 
 def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
@@ -1253,7 +1276,7 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
     my_figsize = [width, height*0.8]
 
     xtick_labels = nb_queues_list
-    bar_plot('Number of packet queues', 'Packet rate (Mpps)', xtick_labels,
+    bar_plot('Number of FlexBuffers', 'Packet rate (Mpps)', xtick_labels,
              data, 'rate_vs_nb_pkt_queues', dest_dir, set_figsize=my_figsize,
              legend_kwargs={'loc': 'lower right', 'ncol': 2}, width_scale=0.8)
 
@@ -1321,6 +1344,94 @@ def plot_l1d_misses_vs_load(data_dir: Path, dest_dir: Path) -> None:
     pass
 
 
+def plot_mica_throughput(data_dir: Path, dest_dir: Path) -> None:
+    fig_name = 'mica_throughput'
+    config_file = 'mica_throughput.csv'
+
+    nb_cores_list = [1, 2, 4, 8]
+    data = []
+    dpdk_rate_by_nb_cores = {}
+    norman_rate_by_nb_cores = {}
+    with open(data_dir / config_file, newline='') as f:
+        rd = csv.DictReader(f)
+        for row in rd:
+            nb_cores = int(row['nb_cores'])
+            rate_dpdk = float(row['tpt_dpdk'])
+            rate_norman = float(row['tpt_norman'])
+            dpdk_rate_by_nb_cores[nb_cores] = rate_dpdk
+            norman_rate_by_nb_cores[nb_cores] = rate_norman
+
+    config_summary = {
+        'medians': [norman_rate_by_nb_cores[c] for c in nb_cores_list],
+        'errors': [0] * len(nb_cores_list),
+        'label': SYSTEM_NAME
+    }
+
+    data.append(config_summary)
+
+    config_summary = {
+        'medians': [dpdk_rate_by_nb_cores[c] for c in nb_cores_list],
+        'errors': [0] * len(nb_cores_list),
+        'label': 'E810'
+    }
+
+    data.append(config_summary)
+
+    y_label = 'Request rate (Mrps)'
+
+    xtick_labels = nb_cores_list
+    bar_plot('Number of cores', y_label, xtick_labels, data, fig_name,
+             dest_dir, set_figsize=figsize_third)
+
+
+def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
+    fig_name = 'mica_latency'
+    config_file = 'mica_latency.csv'
+
+    dpdk_tpt = []
+    dpdk_rtts = []
+    dpdk_errors = []
+
+    norman_tpt = []
+    norman_rtts = []
+    norman_errors = []
+    with open(data_dir / config_file, newline='') as f:
+        rd = csv.DictReader(f)
+        for row in rd:
+            dpdk_tpt.append(float(row['tpt_dpdk']))
+            dpdk_rtts.append(float(row['lat_dpdk']))
+            dpdk_errors.append(float(row['lat_dpdk_err']))
+            norman_tpt.append(float(row['tpt_norman']))
+            norman_rtts.append(float(row['lat_norman']))
+            norman_errors.append(float(row['lat_norman_err']))
+
+    fig, ax = plt.subplots()
+    fig.set_size_inches(*figsize_third)
+
+    ax.errorbar(norman_tpt, norman_rtts, yerr=norman_errors,
+                elinewidth=linewidth, label=SYSTEM_NAME)
+
+    ax.errorbar(dpdk_tpt, dpdk_rtts, yerr=dpdk_errors, elinewidth=linewidth,
+                label='E810')
+
+    # ax.set_ylim(0, 50)
+
+    ax.set_xticks([0, 1, 2, 3, 4, 5, 6, 7])
+
+    plt.legend(fontsize=doc.footnotesize)
+
+    ax.set_xlabel('Offered load (Mrps)')
+    ax.set_ylabel(r"Latency ({\textmu}s)")
+
+    ax.tick_params('y', length=0)
+    ax.tick_params('x', length=0)
+
+    fig.tight_layout(pad=tight_layout_pad)
+
+    plt.savefig(dest_dir / f'{fig_name}.pdf')
+    plt.savefig(dest_dir / f'{fig_name}.png')
+
+
 @click.command()
 @click.argument('data_dir')
 @click.argument('plot_dir')
@@ -1344,6 +1455,8 @@ def main(data_dir, plot_dir, pick):
             plot_rtt_vs_load_reactive_desc,
             plot_rate_vs_nb_pkt_queues,
             plot_latency_cdf,
+            plot_mica_throughput,
+            # plot_mica_latency,
         ]
     else:
         function_name = f'plot_{pick}'

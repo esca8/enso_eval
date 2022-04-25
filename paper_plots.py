@@ -799,6 +799,7 @@ def _generic_plot_rtt_vs_load(data_dir: Path, dest_dir: Path,
 
 
 def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
+    norman_lat_opt_prefix = 'norman_lat'
     if lat_opt:
         fig_name = 'rtt_vs_load_lat_opt'
         norman_prefix = 'norman_lat'
@@ -871,6 +872,31 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
         },
     }
 
+    norman_lat_opt_configs = {
+        'norman_lat_opt_64': (
+            f'{SYSTEM_NAME_SHORT} (Pref.) 64B',
+            f'{norman_lat_opt_prefix}_hist.csv',
+            f'{norman_lat_opt_prefix}_hist-64_1_4_3100000_{{load}}.csv'
+        ),
+        'norman_lat_opt_1518': (
+            f'{SYSTEM_NAME_SHORT} (Pref.) 1518B',
+            f'{norman_lat_opt_prefix}_hist.csv',
+            f'{norman_lat_opt_prefix}_hist-1518_1_4_3100000_{{load}}.csv'
+        ),
+    }
+    norman_lat_opt_data_filter = {
+        'norman_lat_opt_64': {
+            'pkt_size': '64',
+            'queues_per_core': '4',
+            'nb_cores': '1'
+        },
+        'norman_lat_opt_1518': {
+            'pkt_size': '1518',
+            'queues_per_core': '4',
+            'nb_cores': '1'
+        },
+    }
+
     e810_configs = {
         'e810_64': (
             'E810 64B',
@@ -936,24 +962,24 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
         },
     }
 
-    _generic_plot_rtt_vs_load(
-        data_dir, dest_dir, norman_configs, norman_data_filter,
-        f'{fig_name}_{norman_prefix}', set_figsize=[width, height],
-        # legend_kwargs=dict(
-        #     loc='lower left', ncol=2, bbox_to_anchor=(0, 1)
-        # )
-        legend_kwargs=dict(
-            loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
-        )
-    )
+    # _generic_plot_rtt_vs_load(
+    #     data_dir, dest_dir, norman_configs, norman_data_filter,
+    #     f'{fig_name}_{norman_prefix}', set_figsize=[width, height],
+    #     # legend_kwargs=dict(
+    #     #     loc='lower left', ncol=2, bbox_to_anchor=(0, 1)
+    #     # )
+    #     legend_kwargs=dict(
+    #         loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
+    #     )
+    # )
 
-    _generic_plot_rtt_vs_load(
-        data_dir, dest_dir, e810_configs, e810_data_filter, f'{fig_name}_e810',
-        set_figsize=[width, height],
-        legend_kwargs=dict(
-            loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
-        )
-    )
+    # _generic_plot_rtt_vs_load(
+    #     data_dir, dest_dir, e810_configs, e810_data_filter, f'{fig_name}_e810',
+    #     set_figsize=[width, height],
+    #     legend_kwargs=dict(
+    #         loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
+    #     )
+    # )
 
     pkt_sizes = [64, 1518]
     filtered_configs = {p: {} for p in pkt_sizes}
@@ -961,6 +987,10 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
         for k, v in norman_configs.items():
             if str(pkt_size) in k:
                 filtered_configs[pkt_size][k] = v
+
+        # for k, v in norman_lat_opt_configs.items():
+        #     if str(pkt_size) in k:
+        #         filtered_configs[pkt_size][k] = v
 
         for k, v in e810_configs.items():
             if str(pkt_size) in k:
@@ -971,6 +1001,7 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
     for ax, (pkt_size, config) in zip(axes, filtered_configs.items()):
         _generic_subplot_rtt_vs_load(
             ax, data_dir, config, (norman_data_filter | e810_data_filter),
+            # ax, data_dir, config, (norman_data_filter | norman_lat_opt_data_filter | e810_data_filter),
             plot_p50=True, plot_p99=True
         )
         ax.set_ylabel(None)
@@ -991,6 +1022,7 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
     labels = [
         lb.replace(SYSTEM_NAME_SHORT, SYSTEM_NAME)
           .replace(f' {pkt_sizes[0]}B', '')
+        # lb.replace(f' {pkt_sizes[0]}B', '')
         for lb in labels
     ]
     fig.legend(handles, labels, loc='lower right', ncol=2,
@@ -1155,6 +1187,64 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
         'desc_per_pkt': {
             'pkt_size': '64',
             'queues_per_core': '4',
+            'nb_cores': '1'
+        },
+    }
+
+    fig, ax = plt.subplots()
+    fig.set_size_inches(width, height*0.8)
+
+    _generic_subplot_rtt_vs_load(ax, data_dir, configs, data_filter,
+                                 plot_p50=True, plot_p99=True)
+
+    plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+
+    ax.set_xticks([0, 25, 50, 75, 100])
+    ax.set_yticks([0, 10, 20, 30, 40, 50])
+
+    fig.tight_layout(pad=tight_layout_pad)
+
+    plt.savefig(dest_dir / f'{fig_name}.pdf')
+    plt.savefig(dest_dir / f'{fig_name}.png')
+
+
+def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
+    fig_name = 'rtt_vs_load_pref_desc'
+
+    norman_prefix = 'norman'
+    norman_lat_opt_prefix = 'norman_lat'
+
+    configs = {
+        'norman_64': (
+            f'{SYSTEM_NAME_SHORT} (No pref.)',
+            f'{norman_prefix}_hist.csv',
+            f'{norman_prefix}_hist-64_1_4_3100000_{{load}}.csv'
+        ),
+        'norman_lat_opt_64': (
+            f'{SYSTEM_NAME_SHORT} (Pref.)',
+            f'{norman_lat_opt_prefix}_hist.csv',
+            f'{norman_lat_opt_prefix}_hist-64_1_2_3100000_{{load}}.csv'
+        ),
+        'e810_64': (
+            'E810',
+            'dpdk_e810_hist.csv',
+            'dpdk_e810_hist-64_1_1_3100000_{load}.csv'
+        ),
+    }
+    data_filter = {
+        'norman_64': {
+            'pkt_size': '64',
+            'queues_per_core': '4',
+            'nb_cores': '1'
+        },
+        'norman_lat_opt_64': {
+            'pkt_size': '64',
+            'queues_per_core': '2',
+            'nb_cores': '1'
+        },
+        'e810_64': {
+            'pkt_size': '64',
+            'queues_per_core': '1',
             'nb_cores': '1'
         },
     }
@@ -1377,7 +1467,7 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path) -> None:
 
     data.append(config_summary)
 
-    y_label = 'Request rate (Mrps)'
+    y_label = 'Request rate (Mops)'
 
     xtick_labels = nb_cores_list
     bar_plot('Number of cores', y_label, xtick_labels, data, fig_name,
@@ -1420,7 +1510,7 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
 
     plt.legend(fontsize=doc.footnotesize)
 
-    ax.set_xlabel('Offered load (Mrps)')
+    ax.set_xlabel('Offered load (Mops)')
     ax.set_ylabel(r"Latency ({\textmu}s)")
 
     ax.tick_params('y', length=0)
@@ -1453,10 +1543,11 @@ def main(data_dir, plot_dir, pick):
             # plot_rtt_vs_load_lat_opt,
             plot_pcie_bw,
             plot_rtt_vs_load_reactive_desc,
+            plot_rtt_vs_load_pref_desc,
             plot_rate_vs_nb_pkt_queues,
             plot_latency_cdf,
             plot_mica_throughput,
-            # plot_mica_latency,
+            plot_mica_latency,
         ]
     else:
         function_name = f'plot_{pick}'

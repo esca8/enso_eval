@@ -11,4 +11,4 @@ cd $HOME/norman/software/norman/kernel/linux/
 sudo ./install
 cd $HOME/norman/software
 make clean
-make DSC_BUF_SIZE=$1 PKT_BUF_SIZE=$2 BATCH_SIZE=$3
+make DSC_BUF_SIZE=$1 PKT_BUF_SIZE=$2 BATCH_SIZE=$3 LATENCY_OPT=$4

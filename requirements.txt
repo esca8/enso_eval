@@ -1,7 +1,10 @@
 click
 matplotlib
+netexp
+norman-dp
 numpy
 pandas
 paramiko
 pubplot
+rich
 scapy

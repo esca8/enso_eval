@@ -1,6 +1,6 @@
 #/usr/bin/env bash
 
-if [ "$EUID" -ne 0 ]
+if [[] "$EUID" -ne 0 ]]
   then echo "Needs to run as root"
   exit
 fi
@@ -20,3 +20,6 @@ for i in /sys/devices/system/node/node[0-9]*
 do
 	echo 16384 > "$i"/hugepages/hugepages-2048kB/nr_hugepages
 done
+
+cd $HOME/norman/software/norman/kernel/linux
+./load

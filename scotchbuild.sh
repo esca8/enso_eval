@@ -1,6 +1,6 @@
 #/usr/bin/env bash
 
-if [ "$EUID" -ne 0 ]
+if [[ "$EUID" -ne 0 ]]
   then echo "Needs to run as root"
   exit
 fi
@@ -19,7 +19,9 @@ echo performance | tee /sys/devices/system/cpu/cpu8/cpufreq/scaling_governor
 modprobe msr
 
 # Load Norman kernel module first (This ensures the FPGA will map to /dev/uio0).
-$HOME/norman/software/norman/kernel/linux/load
+cd $HOME/norman/software/norman/kernel/linux
+./load
+cd -
 
 # Then, do stuff needed for DPDK.
 modprobe uio_pci_generic

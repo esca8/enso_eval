@@ -473,7 +473,7 @@ class ThroughputExperiment(Experiment):
             print(self.save_name)
             with open(self.save_name) as f:
                 read_header = f.readline()
-                assert(header == read_header)
+                assert header == read_header
                 for row in f.readlines():
                     end = row.rfind(',')
                     self.experiment_tracker[row[:end]] += 1

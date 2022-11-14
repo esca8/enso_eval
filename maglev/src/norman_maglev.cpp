@@ -17,7 +17,9 @@
 #include <rte_errno.h>
 #include <rte_ip.h>
 
-#include "norman/socket.h"
+#include <norman/consts.h>
+#include <norman/helpers.h>
+#include <norman/socket.h>
 
 #include "maglev.hpp"
 

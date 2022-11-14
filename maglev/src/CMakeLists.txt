@@ -10,11 +10,10 @@ link_libraries(${dpdk_LIBRARIES})
 
 # Includes
 include_directories(.)
-include_directories(../../../norman/software)
 
-# Norman
-# FIXME(sadok): Should not be using relative path here.
-link_libraries("${CMAKE_CURRENT_SOURCE_DIR}/../../../norman/software/norman/libnorman.a")
+# Norman must be installed for this to work.
+link_libraries("norman")
+
 link_libraries(pthread)
 
 add_executable(

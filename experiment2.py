@@ -1,6 +1,7 @@
-#!/usr/bin/env python3.9
+#!/usr/bin/env python3
 
 import itertools
+import sys
 import time
 
 from collections import defaultdict
@@ -22,6 +23,9 @@ from netexp.throughput import zero_loss_throughput
 
 from norman.norman_pktgen import NormanPktgen
 from norman.norman_dataplane import NormanDataplane
+
+if sys.version_info < (3, 9, 0):
+    raise Exception("Python 3.9 or a more recent version is required.")
 
 PKTGEN_HOSTNAME = 'mxhost'
 DUT_HOSTNAME = 'scotchbuild'

@@ -84,6 +84,12 @@ void check_manually() {
 
   Maglev maglev(backend_ips);
 
+  int ret = maglev.setup();
+  if (ret) {
+    rte_exit(EXIT_FAILURE, "Issue setting up maglev : \"%s\"\n",
+              rte_strerror(ret));
+  }
+
   for (uint32_t i = 0; i < 4; i++) {
     l3->src_addr = rte_cpu_to_be_32(RTE_IPV4(192, 168, 0, i));
     l3->dst_addr = rte_cpu_to_be_32(RTE_IPV4(192, 168, 1, 1));
@@ -114,8 +120,14 @@ void check_distribution() {
   struct rte_ipv4_hdr* l3 = (struct rte_ipv4_hdr*) (l2 + 1);
 
   init_pkt(pkt);
-  
+
   Maglev maglev(backend_ips);
+
+  int ret = maglev.setup();
+  if (ret) {
+    rte_exit(EXIT_FAILURE, "Issue setting up maglev : \"%s\"\n",
+              rte_strerror(ret));
+  }
 
   // Check uniformity.
   std::unordered_map<uint32_t, uint32_t> hist;
@@ -124,7 +136,7 @@ void check_distribution() {
     l3->dst_addr = rte_cpu_to_be_32(RTE_IPV4(192, 168, 1, 1));
 
     maglev.lookup(pkt);
-  
+
     hist[l3->dst_addr]++;
   }
 
@@ -167,8 +179,14 @@ void check_time() {
     struct rte_ipv4_hdr* l3 = (struct rte_ipv4_hdr*) (l2 + 1);
 
     init_pkt(pkt);
-    
+
     Maglev maglev(backend_ips);
+
+    int ret = maglev.setup();
+    if (ret) {
+      rte_exit(EXIT_FAILURE, "Issue setting up maglev : \"%s\"\n",
+                rte_strerror(ret));
+    }
 
     auto begin = std::chrono::steady_clock::now();
     for (uint64_t j = 0; j < nb_trials; ++j) {
@@ -178,7 +196,7 @@ void check_time() {
     }
     auto end = std::chrono::steady_clock::now();
 
-    auto duration_ns = 
+    auto duration_ns =
       std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count();
 
     durations.push_back(duration_ns / nb_trials);
@@ -209,6 +227,9 @@ int main(int argc, char** argv)
   if (ret < 0) {
     rte_exit(EXIT_FAILURE, "Error with EAL initialization\n");
   }
+
+  argc -= ret;
+  argv += ret;
 
   check_manually();
   check_distribution();

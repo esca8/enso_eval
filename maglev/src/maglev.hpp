@@ -20,7 +20,7 @@
 #include <iostream>
 
 /**
- * @brief Maglev load balacer.
+ * @brief Maglev load balancer.
  * 
  * Must call DPDK function `rte_eal_init` before instantiating this class and
  * the `setup()` method before using it.
@@ -39,13 +39,6 @@ class Maglev {
     for (uint32_t i = 0; i < kSize; ++i) {
       hash_table_[i] = 0xffff;
     }
-
-#ifndef DISABLE_ASSERT
-    // Sanity check.
-    for (uint32_t i = 0; i < kSize; ++i) {
-      assert(hash_table_[i] != 0xffff);
-    }
-#endif
   }
 
   Maglev(Maglev&&) = default;
@@ -68,7 +61,7 @@ class Maglev {
       return errno;
     }
 
-    snprintf(hash_name, 50, "hash_cache%03u", lcore_id);
+    snprintf(hash_name, sizeof(hash_name), "hash_cache%03u", lcore_id);
 
     hash_params.name = hash_name;
     hash_params.entries = 1024;
@@ -82,9 +75,16 @@ class Maglev {
     if (ht_ == NULL) {
       return rte_errno;
     }
-    
+
     generate_permutations();
     populate();
+
+#ifndef DISABLE_ASSERT
+    // Sanity check.
+    for (uint32_t i = 0; i < kSize; ++i) {
+      assert(hash_table_[i] != 0xffff);
+    }
+#endif
 
     return 0;
   }
@@ -172,7 +172,7 @@ class Maglev {
         offsets[i] = hash1 % kSize;
         skips[i] = (hash2 % (kSize - 1)) + 1;
     }
-  
+
     for (uint32_t i = 0; i < nb_backends_; ++i) {
       for (uint32_t j = 0; j < kSize; ++j) {
         permutations_[i][j] = (offsets[i] + j * skips[i]) % kSize;

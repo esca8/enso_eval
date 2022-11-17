@@ -33,9 +33,9 @@ DUT_HOSTNAME = 'scotchbuild'
 NORMAN_PATH = '/home/sadok/norman'
 NORMAN_EVAL_PATH = '/home/sadok/norman_eval'
 
-# RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/app_event'
-RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/app'
-RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = f'sudo {NORMAN_PATH}/software/app'
+# RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/app_event'
+RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/examples/app'
+RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = RUN_NORMAN_ECHO_CMD
 RUN_DPDK_ECHO_CMD = f'sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server'
 
 PCIE_BW_OUT_FILE = '/home/sadok/pcie_out.csv'

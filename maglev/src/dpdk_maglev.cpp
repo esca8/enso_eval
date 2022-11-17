@@ -20,6 +20,7 @@
 #include <rte_ether.h>
 #include <rte_ip.h>
 #include <rte_vect.h>
+#include <rte_version.h>
 #include <rte_jhash.h>
 
 #include "maglev.hpp"
@@ -333,6 +334,8 @@ int main(int argc, char *argv[])
   }
   argc -= ret;
   argv += ret;
+
+  std::cout << "Using DPDK version " << rte_version() << std::endl;
 
   ret = parse_args(argc, argv, &parsed_args);
   if (ret) {

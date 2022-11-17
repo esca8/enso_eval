@@ -25,15 +25,15 @@ golden_ratio = (1.0 + sqrt(5.0)) / 2.0
 
 # this is Tol from here: https://davidmathlogic.com/colorblind/
 palette = [
-    (51/255, 34/255, 136/255),
-    (17/255, 119/255, 51/255),
-    (136/255, 204/255, 238/255),
-    (136/255, 34/255, 85/255),
-    (221/255, 204/255, 119/255),
-    (68/255, 170/255, 153/255)
+    (51 / 255, 34 / 255, 136 / 255),
+    (17 / 255, 119 / 255, 51 / 255),
+    (136 / 255, 204 / 255, 238 / 255),
+    (136 / 255, 34 / 255, 85 / 255),
+    (221 / 255, 204 / 255, 119 / 255),
+    (68 / 255, 170 / 255, 153 / 255),
 ]
 
-prop_cycle = mpl.cycler('color', palette)
+prop_cycle = mpl.cycler("color", palette)
 
 doc = Document(usenix)
 # width = doc.textwidth / 3
@@ -48,35 +48,30 @@ figsize = [width, height]
 style = {
     # line styles
     # 'axes.prop_cycle': prop_cycle,
-
     # grid
-    'grid.color': '0.3',
-    'grid.linestyle': ':',
-    'grid.linewidth': 0.5,
-    'axes.grid': True,
-    'axes.axisbelow': True,
-    'axes.grid.axis': 'y',
-
+    "grid.color": "0.3",
+    "grid.linestyle": ":",
+    "grid.linewidth": 0.5,
+    "axes.grid": True,
+    "axes.axisbelow": True,
+    "axes.grid.axis": "y",
     # patch edges
-    'patch.edgecolor': 'black',
-    'patch.force_edgecolor': True,
-    'patch.linewidth': 0.5,
-
+    "patch.edgecolor": "black",
+    "patch.force_edgecolor": True,
+    "patch.linewidth": 0.5,
     # remove top and right margin
-    'axes.spines.right': False,
-    'axes.spines.top': False,
-
+    "axes.spines.right": False,
+    "axes.spines.top": False,
     # font
-    'font.family': 'sans-serif',
-    'font.size': doc.scriptsize,
-    'axes.labelsize': doc.scriptsize,
-    'legend.fontsize': doc.scriptsize, #6,
-    'xtick.labelsize': doc.scriptsize,
-    'ytick.labelsize': doc.scriptsize,
-
+    "font.family": "sans-serif",
+    "font.size": doc.scriptsize,
+    "axes.labelsize": doc.scriptsize,
+    "legend.fontsize": doc.scriptsize,  # 6,
+    "xtick.labelsize": doc.scriptsize,
+    "ytick.labelsize": doc.scriptsize,
     # legend
-    'legend.handlelength': 1,
-    'legend.handleheight': 1,
+    "legend.handlelength": 1,
+    "legend.handleheight": 1,
 }
 
 for k, v in style.items():
@@ -87,7 +82,7 @@ def read_goodput_file(file_name):
     goodputs = []
     with open(file_name) as f:
         for l in f.readlines():
-            l_split = l.split(' ')
+            l_split = l.split(" ")
             if len(l_split) != 3:
                 continue
             goodputs.append(float(l_split[1]))
@@ -97,7 +92,7 @@ def read_goodput_file(file_name):
 
 def read_goodput_data(data_dir):
     data = {}
-    for file_name in data_dir.glob('*.txt'):
+    for file_name in data_dir.glob("*.txt"):
         median, error = read_goodput_file(file_name)
         data[file_name.name] = (median, error)
     return data
@@ -106,7 +101,7 @@ def read_goodput_data(data_dir):
 def read_moongen_file(file_name, field):
     df = pd.read_csv(file_name)
     # packet_rate = df
-    packet_rate = df[df.Direction == 'RX'][field]
+    packet_rate = df[df.Direction == "RX"][field]
     packet_rate = packet_rate[1:-1]  # Ignores first and last
     return packet_rate.median(), packet_rate.std()
 
@@ -118,29 +113,43 @@ def read_data(data_dir, field, scale=1.0):
 
     for c in category:
         category_data = {}
-        for file_name in c.glob('mg_*.csv'):
+        for file_name in c.glob("mg_*.csv"):
             # value = int(re.findall(r'\d+', file_name.name)[0])
             median, error = read_moongen_file(file_name, field)
-            category_data[file_name.name] = (median*scale, error*scale)
+            category_data[file_name.name] = (median * scale, error * scale)
 
         data[c.name] = category_data
 
     return data
 
 
-def bar_plot(xlabel, ylabel, xtick_labels, data, fig_name, dest_dir,
-             set_figsize=None, legend_kwargs=None, hide_legend=False,
-             extra_ops=None):
+def bar_plot(
+    xlabel,
+    ylabel,
+    xtick_labels,
+    data,
+    fig_name,
+    dest_dir,
+    set_figsize=None,
+    legend_kwargs=None,
+    hide_legend=False,
+    extra_ops=None,
+):
     x = np.arange(len(xtick_labels))  # the xtick_labels locations
     nb_catgs = len(data)
-    bar_width = 0.7/nb_catgs  # the width of the bars
+    bar_width = 0.7 / nb_catgs  # the width of the bars
     offset = bar_width * (1 - nb_catgs) / 2
 
     fig, ax = plt.subplots()
 
     for d in data:
-        ax.bar(x + offset, d['medians'], bar_width, yerr=d['errors'],
-               label=d['label'])
+        ax.bar(
+            x + offset,
+            d["medians"],
+            bar_width,
+            yerr=d["errors"],
+            label=d["label"],
+        )
         offset += bar_width
 
     if xlabel is not None:
@@ -163,62 +172,63 @@ def bar_plot(xlabel, ylabel, xtick_labels, data, fig_name, dest_dir,
 
     fig.set_size_inches(*set_figsize)
     fig.tight_layout(pad=0.5)
-    plt.tick_params(axis='both', length=0)
+    plt.tick_params(axis="both", length=0)
 
     if extra_ops is not None:
         extra_ops(fig, ax)
 
-    plt.savefig(dest_dir / f'{fig_name}.pdf')
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
     plt.close()
 
 
 ranges = {
-    'dsc_buf_s': [256],
+    "dsc_buf_s": [256],
     # 'pkt_buf_s': [1024],
-    'pkt_buf_s': [1024, 4096],
-    'batch_s': [32, 64, 128],
-    'pkt_s': [64, 128, 256, 512, 1024],
-    'cores': [1, 2, 4, 8, 16],
-    'queues': [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
+    "pkt_buf_s": [1024, 4096],
+    "batch_s": [32, 64, 128],
+    "pkt_s": [64, 128, 256, 512, 1024],
+    "cores": [1, 2, 4, 8, 16],
+    "queues": [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
 }
 
 
 labels = {
-    'dsc_buf_s': 'Descriptor Buffer size (#descriptors)',
-    'pkt_buf_s': 'Packet Buffer size (#flits)',
-    'batch_s': 'Batch size (#pkts)',
-    'pkt_s': 'Packet size (bytes)',
-    'cores': 'Number of cores',
-    'queues': 'Number of queues',
-    'rate': 'Throughput (Gbps)'
+    "dsc_buf_s": "Descriptor Buffer size (#descriptors)",
+    "pkt_buf_s": "Packet Buffer size (#flits)",
+    "batch_s": "Batch size (#pkts)",
+    "pkt_s": "Packet size (bytes)",
+    "cores": "Number of cores",
+    "queues": "Number of queues",
+    "rate": "Throughput (Gbps)",
 }
 
 
-def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
-                     **kwargs):
+def generic_bar_plot(
+    data_file, dest_dir, x, y, z, fig_name=None, pktgen=None, **kwargs
+):
     fixed_args = kwargs
     data = []
-    data_by_z = defaultdict(lambda : defaultdict(list))
+    data_by_z = defaultdict(lambda: defaultdict(list))
 
     def get_pkt_s(row):
-        if 'pkt_s' in fixed_args:
-            return fixed_args['pkt_s']
-        if x == 'pkt_s':
+        if "pkt_s" in fixed_args:
+            return fixed_args["pkt_s"]
+        if x == "pkt_s":
             return row[x]
-        if y == 'pkt_s':
+        if y == "pkt_s":
             return row[y]
         return None
 
     pktgen_rate_by_pkt_size = {}
 
     if pktgen is not None:
-        with open(pktgen, newline='') as f:
+        with open(pktgen, newline="") as f:
             rd = csv.DictReader(f)
             pktgen_rate_by_pkt_size = {}
             for row in rd:
-                pktgen_rate_by_pkt_size[int(row['pkt_s'])] = int(row['rate'])
+                pktgen_rate_by_pkt_size[int(row["pkt_s"])] = int(row["rate"])
 
-    with open(data_file, newline='') as f:
+    with open(data_file, newline="") as f:
         rd = csv.DictReader(f)
         for row in rd:
             row = {k: int(v) for k, v in row.items()}
@@ -226,7 +236,10 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
                 # all the fixed args matched, adding to the index
                 value = row[y]
                 pkt_s = get_pkt_s(row)
-                if pktgen_rate_by_pkt_size and value > pktgen_rate_by_pkt_size[pkt_s]:
+                if (
+                    pktgen_rate_by_pkt_size
+                    and value > pktgen_rate_by_pkt_size[pkt_s]
+                ):
                     value = pktgen_rate_by_pkt_size[pkt_s]
                 data_by_z[row[z]][row[x]].append(value)
 
@@ -240,24 +253,24 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
             errors.append(values.std())
 
         entry = {
-            'label': z_value,
-            'medians': medians,
-            'errors': errors,
+            "label": z_value,
+            "medians": medians,
+            "errors": errors,
         }
         data.append(entry)
 
     legend_kwargs = {
-        'bbox_to_anchor': (0., 1.02, 1., .102),
-        'loc': 'lower left',
-        'ncol': 4,
-        'mode': "expand",
-        'borderaxespad': 0.,
-        'title': labels[z]
+        "bbox_to_anchor": (0.0, 1.02, 1.0, 0.102),
+        "loc": "lower left",
+        "ncol": 4,
+        "mode": "expand",
+        "borderaxespad": 0.0,
+        "title": labels[z],
     }
 
     if fig_name is None:
-        fig_name = f'{x}-{y}-{z}-'
-        fig_name += '-'.join(f'{k}_{v}' for k, v in fixed_args.items())
+        fig_name = f"{x}-{y}-{z}-"
+        fig_name += "-".join(f"{k}_{v}" for k, v in fixed_args.items())
     my_figsize = [width, height]
     hide_legend = False
 
@@ -265,25 +278,36 @@ def generic_bar_plot(data_file, dest_dir, x, y, z, fig_name=None, pktgen=None,
         if pktgen is None:
             return
 
-        if x == 'pkt_s':
+        if x == "pkt_s":
             pktgen_rate = []
-            for pkt_s in ranges['pkt_s']:
+            for pkt_s in ranges["pkt_s"]:
                 pktgen_rate.append(pktgen_rate_by_pkt_size[pkt_s])
         else:
-            pktgen_rate = [pktgen_rate_by_pkt_size[fixed_args['pkt_s']]] * len(ranges[x])
+            pktgen_rate = [pktgen_rate_by_pkt_size[fixed_args["pkt_s"]]] * len(
+                ranges[x]
+            )
 
-        ax.plot(pktgen_rate, label='Packet generator')
+        ax.plot(pktgen_rate, label="Packet generator")
 
     bar_plot(
-        labels[x], labels[y], ranges[x], data, fig_name, dest_dir,
-        set_figsize=my_figsize, legend_kwargs=legend_kwargs,
-        hide_legend=hide_legend, extra_ops=extra_ops
+        labels[x],
+        labels[y],
+        ranges[x],
+        data,
+        fig_name,
+        dest_dir,
+        set_figsize=my_figsize,
+        legend_kwargs=legend_kwargs,
+        hide_legend=hide_legend,
+        extra_ops=extra_ops,
     )
 
 
 def main():
-    if (len(sys.argv) != 3):
-        sys.stderr.write(f'usage: {sys.argv[0]} <data dir> <destination_dir>\n')
+    if len(sys.argv) != 3:
+        sys.stderr.write(
+            f"usage: {sys.argv[0]} <data dir> <destination_dir>\n"
+        )
         sys.exit(1)
 
     data_dir = Path(sys.argv[1])
@@ -296,7 +320,7 @@ def main():
     # plot_pkt_size_increase(data_bps, destination_dir, False)
     # plot_nb_rules_increase(destination_dir, False)
 
-    data_file = data_dir / 'results.csv'
+    data_file = data_dir / "results.csv"
     # pktgen_file = data_dir / 'pktgen.csv'
     pktgen_file = None
 
@@ -304,10 +328,19 @@ def main():
     #     generic_bar_plot(data_file, dest_dir, 'queues', 'rate', 'batch_s',
     #                      h_upd=0, pkt_s=pkt_s, cores=1, buf_s=8191, pktgen=None)
 
-    for pkt_buf_s in ranges['pkt_buf_s']:
-        generic_bar_plot(data_file, dest_dir, 'pkt_s', 'rate', 'queues',
-                         pkt_buf_s=pkt_buf_s, cores=1, batch_s=64,
-                         dsc_buf_s=256, pktgen=pktgen_file)
+    for pkt_buf_s in ranges["pkt_buf_s"]:
+        generic_bar_plot(
+            data_file,
+            dest_dir,
+            "pkt_s",
+            "rate",
+            "queues",
+            pkt_buf_s=pkt_buf_s,
+            cores=1,
+            batch_s=64,
+            dsc_buf_s=256,
+            pktgen=pktgen_file,
+        )
 
 
 if __name__ == "__main__":

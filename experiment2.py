@@ -13,11 +13,21 @@ import paramiko
 
 from rich.console import Group
 from rich.live import Live
-from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn, \
-    TimeRemainingColumn
+from rich.progress import (
+    BarColumn,
+    Progress,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
 
-from netexp.helpers import get_ssh_client, remote_command, watch_command, \
-    set_remote_host_clock, download_file
+from netexp.helpers import (
+    get_ssh_client,
+    remote_command,
+    watch_command,
+    set_remote_host_clock,
+    download_file,
+)
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
@@ -27,29 +37,29 @@ from norman.norman_dataplane import NormanDataplane
 if sys.version_info < (3, 9, 0):
     raise Exception("Python 3.9 or a more recent version is required.")
 
-PKTGEN_HOSTNAME = 'mxhost'
-DUT_HOSTNAME = 'scotchbuild'
+PKTGEN_HOSTNAME = "mxhost"
+DUT_HOSTNAME = "scotchbuild"
 
-NORMAN_PATH = '/home/sadok/norman'
-NORMAN_EVAL_PATH = '/home/sadok/norman_eval'
+NORMAN_PATH = "/home/sadok/norman"
+NORMAN_EVAL_PATH = "/home/sadok/norman_eval"
 
 # RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/app_event'
-RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/examples/app'
+RUN_NORMAN_ECHO_CMD = f"sudo {NORMAN_PATH}/software/build/examples/app"
 RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = RUN_NORMAN_ECHO_CMD
-RUN_DPDK_ECHO_CMD = f'sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server'
+RUN_DPDK_ECHO_CMD = f"sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server"
 
-PCIE_BW_OUT_FILE = '/home/sadok/pcie_out.csv'
-PCIE_BW_COMMAND = (f'sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}')
+PCIE_BW_OUT_FILE = "/home/sadok/pcie_out.csv"
+PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
 
-L1D_MISS_COMMAND = ''
-L1D_MISS_OUT_FILE = ''
+L1D_MISS_COMMAND = ""
+L1D_MISS_OUT_FILE = ""
 
-MAGLEV_PATH = f'{NORMAN_EVAL_PATH}/maglev/build_release/bin'
-NORMAN_MAGLEV_CMD = f'sudo {MAGLEV_PATH}/norman_maglev'
-DPDK_MAGLEV_CMD = f'sudo {MAGLEV_PATH}/dpdk_maglev'
+MAGLEV_PATH = f"{NORMAN_EVAL_PATH}/maglev/build_release/bin"
+NORMAN_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/norman_maglev"
+DPDK_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/dpdk_maglev"
 
 DPDK_MEM_CHANNELS = 4
-DPDK_DUT_INTERFACE = '17:00.1'
+DPDK_DUT_INTERFACE = "17:00.1"
 
 
 class Dut:
@@ -68,13 +78,19 @@ class Dut:
     def wait_stop(self) -> None:
         raise NotImplementedError
 
-    def zero_loss_throughput(self, pktgen: NormanPktgen, pkt_size: int,
-                             max_throughput: int = 100_000_000_000,
-                             precision: int = 100_000_000) -> int:
+    def zero_loss_throughput(
+        self,
+        pktgen: NormanPktgen,
+        pkt_size: int,
+        max_throughput: int = 100_000_000_000,
+        precision: int = 100_000_000,
+    ) -> int:
         self.wait_ready()
         throughput = zero_loss_throughput(
-            pktgen, pkt_size, max_throughput=max_throughput,
-            precision=precision
+            pktgen,
+            pkt_size,
+            max_throughput=max_throughput,
+            precision=precision,
         )
         return throughput
 
@@ -84,8 +100,9 @@ class MultiCoreDut(Dut):
         self.core_clocks = {}
         self.cpu_clock = cpu_clock
 
-    def start(self, nb_cores: int, queues_per_core: int = 1,
-              nb_cycles: int = 0) -> None:
+    def start(
+        self, nb_cores: int, queues_per_core: int = 1, nb_cycles: int = 0
+    ) -> None:
         raise NotImplementedError
 
     def set_cpu_clock(self, clk_frequency: int) -> None:
@@ -135,9 +152,15 @@ class NopDut(MultiCoreDut):
 
 
 class NormanEchoDut(MultiCoreDut):
-    def __init__(self, dataplane: NormanDataplane, desc_per_pkt: bool = False,
-                 cpu_clock: int = 0, port: int = 80,
-                 many_dsc_queues: bool = False, verbose: bool = False) -> None:
+    def __init__(
+        self,
+        dataplane: NormanDataplane,
+        desc_per_pkt: bool = False,
+        cpu_clock: int = 0,
+        port: int = 80,
+        many_dsc_queues: bool = False,
+        verbose: bool = False,
+    ) -> None:
         super().__init__(cpu_clock)
 
         self.dataplane = dataplane
@@ -150,10 +173,11 @@ class NormanEchoDut(MultiCoreDut):
         self.sw_instances = []
         self.running = False
 
-    def start(self, nb_cores: int, queues_per_core: int = 4,
-              nb_cycles: int = 0) -> None:
+    def start(
+        self, nb_cores: int, queues_per_core: int = 4, nb_cycles: int = 0
+    ) -> None:
         if self.running:
-            raise RuntimeError('Program already running')
+            raise RuntimeError("Program already running")
 
         if self.desc_per_pkt:
             self.dataplane.enable_desc_per_pkt()
@@ -168,9 +192,9 @@ class NormanEchoDut(MultiCoreDut):
         for i in range(nb_cores):
             sw = remote_command(
                 self.dataplane.ssh_client,
-                f'{cmd} {i} {self.port} {queues_per_core} {nb_cycles}',
+                f"{cmd} {i} {self.port} {queues_per_core} {nb_cycles}",
                 pty=True,
-                print_command=True
+                print_command=True,
             )
             self.sw_instances.append(sw)
 
@@ -181,31 +205,39 @@ class NormanEchoDut(MultiCoreDut):
 
     def restart(self) -> None:
         if not self.running:
-            raise RuntimeError('DUT not running')
+            raise RuntimeError("DUT not running")
         self.stop()
         self.wait_stop()
-        self.start(self.running_nb_cores, self.running_queues_per_core,
-                   self.running_nb_cycles)
+        self.start(
+            self.running_nb_cores,
+            self.running_queues_per_core,
+            self.running_nb_cycles,
+        )
         self.wait_ready()
 
     def wait_ready(self) -> None:
         if not self.running:
-            raise RuntimeError('Program did not start')
+            raise RuntimeError("Program did not start")
 
         for sw_inst in self.sw_instances:
-            watch_command(sw_inst, keyboard_int=self.stop, stdout=self.verbose,
-                          stderr=self.verbose, stop_pattern='Starting...')
+            watch_command(
+                sw_inst,
+                keyboard_int=self.stop,
+                stdout=self.verbose,
+                stderr=self.verbose,
+                stop_pattern="Starting...",
+            )
 
             # If a sw instance already finished, something wrong happened.
             if sw_inst.exit_status_ready():
-                raise RuntimeError('Program terminated before experiment')
+                raise RuntimeError("Program terminated before experiment")
 
     def stop(self) -> None:
         if not self.running:
             return
 
         for sw_inst in self.sw_instances:
-            sw_inst.send(b'\x03')  # Ctrl+C.
+            sw_inst.send(b"\x03")  # Ctrl+C.
 
         for sw_inst in self.sw_instances:
             watch_command(sw_inst, stdout=self.verbose, stderr=self.verbose)
@@ -233,8 +265,13 @@ class NormanEchoDut(MultiCoreDut):
 
 
 class NormanMaglevDut(NormanEchoDut):
-    def __init__(self, dataplane: NormanDataplane, nb_backends: int,
-                 cpu_clock: int = 0, verbose: bool = False) -> None:
+    def __init__(
+        self,
+        dataplane: NormanDataplane,
+        nb_backends: int,
+        cpu_clock: int = 0,
+        verbose: bool = False,
+    ) -> None:
         self.dataplane = dataplane
         self.cpu_clock = cpu_clock
         self.nb_backends = nb_backends
@@ -244,10 +281,11 @@ class NormanMaglevDut(NormanEchoDut):
         self.sw_instances = []
         self.running = False
 
-    def start(self, nb_cores: int, queues_per_core: int = 4,
-              nb_cycles: int = 0) -> None:
+    def start(
+        self, nb_cores: int, queues_per_core: int = 4, nb_cycles: int = 0
+    ) -> None:
         if self.running:
-            raise RuntimeError('Program already running')
+            raise RuntimeError("Program already running")
 
         # Maglev relies on hashing flows to cores.
         self.dataplane.fallback_queues = queues_per_core * nb_cores
@@ -259,10 +297,10 @@ class NormanMaglevDut(NormanEchoDut):
         for i in range(nb_cores):
             sw = remote_command(
                 self.dataplane.ssh_client,
-                f'{NORMAN_MAGLEV_CMD} -l {i} --proc-type=auto -- '
-                f'{i} {queues_per_core} {self.nb_backends}',
+                f"{NORMAN_MAGLEV_CMD} -l {i} --proc-type=auto -- "
+                f"{i} {queues_per_core} {self.nb_backends}",
                 pty=True,
-                print_command=True
+                print_command=True,
             )
             self.sw_instances.append(sw)
 
@@ -275,7 +313,7 @@ class NormanMaglevDut(NormanEchoDut):
             return
 
         for sw_inst in self.sw_instances:
-            sw_inst.send(b'\x03')  # Ctrl+C.
+            sw_inst.send(b"\x03")  # Ctrl+C.
 
         for sw_inst in self.sw_instances:
             watch_command(sw_inst, stdout=self.verbose, stderr=self.verbose)
@@ -291,8 +329,9 @@ class NormanMaglevDut(NormanEchoDut):
 
 
 class DpdkEchoDut(MultiCoreDut):
-    def __init__(self, hostname: str, cpu_clock: int = 0,
-                 verbose: bool = False) -> None:
+    def __init__(
+        self, hostname: str, cpu_clock: int = 0, verbose: bool = False
+    ) -> None:
         self.hostname = hostname
         self.cpu_clock = cpu_clock
         self.verbose = verbose
@@ -304,17 +343,18 @@ class DpdkEchoDut(MultiCoreDut):
     def set_cpu_clock(self, cpu_clock: int) -> None:
         self.cpu_clock = cpu_clock
 
-    def start(self, nb_cores: int, queues_per_core: int = 1,
-              nb_cycles: int = 0) -> None:
+    def start(
+        self, nb_cores: int, queues_per_core: int = 1, nb_cycles: int = 0
+    ) -> None:
         if self.running:
-            raise RuntimeError('Program already running')
+            raise RuntimeError("Program already running")
 
         self.running_cores = list(range(nb_cores))
 
         dpdk_config = DpdkConfig(
             cores=self.running_cores,
             mem_channels=DPDK_MEM_CHANNELS,
-            pci_allow_list=DPDK_DUT_INTERFACE
+            pci_allow_list=DPDK_DUT_INTERFACE,
         )
 
         ssh_client = self.get_ssh_client()
@@ -323,10 +363,10 @@ class DpdkEchoDut(MultiCoreDut):
 
         self.sw_instance = remote_command(
             ssh_client,
-            f'{RUN_DPDK_ECHO_CMD} {dpdk_config} -- '
-            f'--q-per-core {queues_per_core} --nb-cycles {nb_cycles}',
+            f"{RUN_DPDK_ECHO_CMD} {dpdk_config} -- "
+            f"--q-per-core {queues_per_core} --nb-cycles {nb_cycles}",
             pty=True,
-            print_command=True
+            print_command=True,
         )
 
         self.running = True
@@ -336,32 +376,38 @@ class DpdkEchoDut(MultiCoreDut):
 
     def restart(self) -> None:
         if not self.running:
-            raise RuntimeError('DUT not running')
+            raise RuntimeError("DUT not running")
         self.stop()
         self.wait_stop()
-        self.start(self.running_nb_cores, self.running_queues_per_core,
-                   self.nb_cycles)
+        self.start(
+            self.running_nb_cores, self.running_queues_per_core, self.nb_cycles
+        )
         self.wait_ready()
 
     def wait_ready(self) -> None:
         if not self.running:
-            raise RuntimeError('Program did not start')
+            raise RuntimeError("Program did not start")
 
-        watch_command(self.sw_instance, keyboard_int=self.stop,
-                      stop_pattern='Starting core 0 with first queue 0',
-                      stdout=self.verbose, stderr=self.verbose)
+        watch_command(
+            self.sw_instance,
+            keyboard_int=self.stop,
+            stop_pattern="Starting core 0 with first queue 0",
+            stdout=self.verbose,
+            stderr=self.verbose,
+        )
 
         # If the sw instance already finished, something wrong happened.
         if self.sw_instance.exit_status_ready():
-            raise RuntimeError('Program terminated before experiment')
+            raise RuntimeError("Program terminated before experiment")
 
     def stop(self) -> None:
         if not self.running:
             return
 
-        self.sw_instance.send(b'\x03')  # Ctrl+C.
-        watch_command(self.sw_instance, stdout=self.verbose,
-                      stderr=self.verbose)
+        self.sw_instance.send(b"\x03")  # Ctrl+C.
+        watch_command(
+            self.sw_instance, stdout=self.verbose, stderr=self.verbose
+        )
 
         ssh_client = self.get_ssh_client()
 
@@ -392,22 +438,28 @@ class DpdkEchoDut(MultiCoreDut):
 
 
 class DpdkMaglevDut(DpdkEchoDut):
-    def __init__(self, hostname: str, nb_backends: int, cpu_clock: int = 0,
-                 verbose: bool = False) -> None:
+    def __init__(
+        self,
+        hostname: str,
+        nb_backends: int,
+        cpu_clock: int = 0,
+        verbose: bool = False,
+    ) -> None:
         super().__init__(hostname, cpu_clock, verbose)
         self.nb_backends = nb_backends
 
-    def start(self, nb_cores: int, queues_per_core: int = 1,
-              nb_cycles: int = 0) -> None:
+    def start(
+        self, nb_cores: int, queues_per_core: int = 1, nb_cycles: int = 0
+    ) -> None:
         if self.running:
-            raise RuntimeError('Program already running')
+            raise RuntimeError("Program already running")
 
         self.running_cores = list(range(nb_cores))
 
         dpdk_config = DpdkConfig(
             cores=self.running_cores,
             mem_channels=DPDK_MEM_CHANNELS,
-            pci_allow_list=DPDK_DUT_INTERFACE
+            pci_allow_list=DPDK_DUT_INTERFACE,
         )
 
         ssh_client = self.get_ssh_client()
@@ -416,10 +468,10 @@ class DpdkMaglevDut(DpdkEchoDut):
 
         self.sw_instance = remote_command(
             ssh_client,
-            f'{DPDK_MAGLEV_CMD} {dpdk_config} -- '
-            f'--q-per-core {queues_per_core} --nb-backends {self.nb_backends}',
+            f"{DPDK_MAGLEV_CMD} {dpdk_config} -- "
+            f"--q-per-core {queues_per_core} --nb-backends {self.nb_backends}",
             pty=True,
-            print_command=True
+            print_command=True,
         )
 
         self.running = True
@@ -436,7 +488,7 @@ class Experiment:
         raise NotImplementedError
 
     def run_many(self, progress: Progress, step_progress: Progress) -> None:
-        task_id = progress.add_task('', total=self.iterations, name=self.name)
+        task_id = progress.add_task("", total=self.iterations, name=self.name)
         for iter in range(self.iterations):
             self.run(step_progress, iter)
             progress.update(task_id, advance=1)
@@ -445,12 +497,21 @@ class Experiment:
 
 
 class ThroughputExperiment(Experiment):
-    def __init__(self, name: str, iterations: int, save_name: Path,
-                 dut: MultiCoreDut, pktgen: NormanPktgen, pkt_sizes: list[int],
-                 nb_cores: list[int], queues_per_core: list[int],
-                 cpu_clocks: list[int], nb_cycles: list[int],
-                 precision: int = 100_000_000,
-                 pktgen_args: Optional[dict[str, int]] = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        iterations: int,
+        save_name: Path,
+        dut: MultiCoreDut,
+        pktgen: NormanPktgen,
+        pkt_sizes: list[int],
+        nb_cores: list[int],
+        queues_per_core: list[int],
+        cpu_clocks: list[int],
+        nb_cycles: list[int],
+        precision: int = 100_000_000,
+        pktgen_args: Optional[dict[str, int]] = None,
+    ) -> None:
         super().__init__(name, iterations)
         self.save_name = save_name
         self.pktgen = pktgen
@@ -463,8 +524,10 @@ class ThroughputExperiment(Experiment):
         self.pktgen_args = pktgen_args or {}
         self.dut = dut
 
-        header = ('pkt_size,nb_cores,queues_per_core,cpu_clock,nb_cycles,'
-                  'precision,throughput\n')
+        header = (
+            "pkt_size,nb_cores,queues_per_core,cpu_clock,nb_cycles,"
+            "precision,throughput\n"
+        )
 
         self.experiment_tracker = defaultdict(int)
 
@@ -475,38 +538,43 @@ class ThroughputExperiment(Experiment):
                 read_header = f.readline()
                 assert header == read_header
                 for row in f.readlines():
-                    end = row.rfind(',')
+                    end = row.rfind(",")
                     self.experiment_tracker[row[:end]] += 1
         else:
-            with open(self.save_name, 'w') as f:
+            with open(self.save_name, "w") as f:
                 f.write(header)
 
     def run(self, step_progress: Progress, current_iter: int) -> None:
-        experiments = list(itertools.product(
-            self.pkt_sizes, self.nb_cores, self.queues_per_core,
-            self.cpu_clocks, self.nb_cycles
-        ))
+        experiments = list(
+            itertools.product(
+                self.pkt_sizes,
+                self.nb_cores,
+                self.queues_per_core,
+                self.cpu_clocks,
+                self.nb_cycles,
+            )
+        )
 
         task_id = step_progress.add_task(self.name, total=len(experiments))
 
         for (pkt_size, cores, q_per_core, cpu_clock, cycles) in experiments:
-            exp_str = f'{pkt_size},{cores},{q_per_core},{cpu_clock},{cycles}'
+            exp_str = f"{pkt_size},{cores},{q_per_core},{cpu_clock},{cycles}"
 
-            exp_str_with_precision = f'{exp_str},{self.precision}'
+            exp_str_with_precision = f"{exp_str},{self.precision}"
 
             if self.experiment_tracker[exp_str_with_precision] > current_iter:
-                print(f'Skipping: {exp_str_with_precision}')
+                print(f"Skipping: {exp_str_with_precision}")
                 step_progress.update(task_id, advance=1)
                 continue
 
-            step_progress.update(task_id, description=f'({exp_str})')
+            step_progress.update(task_id, description=f"({exp_str})")
 
-            if 'pcap' in self.pktgen_args:
+            if "pcap" in self.pktgen_args:
                 raise NotImplementedError
             else:
-                pkt_size = self.pktgen_args.get('pkt_size', pkt_size)
-                nb_src = self.pktgen_args.get('nb_src', 1)
-                nb_dst = self.pktgen_args.get('nb_dst', q_per_core * cores)
+                pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
+                nb_src = self.pktgen_args.get("nb_src", 1)
+                nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
                 self.pktgen.set_params(pkt_size, nb_src, nb_dst)
 
             self.dut.set_cpu_clock(cpu_clock)
@@ -519,8 +587,8 @@ class ThroughputExperiment(Experiment):
             self.dut.stop()
             self.dut.wait_stop()
 
-            with open(self.save_name, 'a') as f:
-                f.write(f'{exp_str_with_precision},{throughput}\n')
+            with open(self.save_name, "a") as f:
+                f.write(f"{exp_str_with_precision},{throughput}\n")
 
             step_progress.update(task_id, advance=1)
 
@@ -528,12 +596,22 @@ class ThroughputExperiment(Experiment):
 
 
 class LatencyExperiment(Experiment):
-    def __init__(self, name: str, iterations: int, base_save_name: Path,
-                 dut: MultiCoreDut, pktgen: NormanPktgen, pkt_sizes: list[int],
-                 nb_cores: list[int], queues_per_core: list[int],
-                 cpu_clocks: list[int], throughput_loads: list[int],
-                 target_duration: int = 5, always_save: bool = False,
-                 pktgen_args: Optional[dict[str, int]] = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        iterations: int,
+        base_save_name: Path,
+        dut: MultiCoreDut,
+        pktgen: NormanPktgen,
+        pkt_sizes: list[int],
+        nb_cores: list[int],
+        queues_per_core: list[int],
+        cpu_clocks: list[int],
+        throughput_loads: list[int],
+        target_duration: int = 5,
+        always_save: bool = False,
+        pktgen_args: Optional[dict[str, int]] = None,
+    ) -> None:
         super().__init__(name, iterations)
         self.base_save_name = base_save_name
         self.pktgen = pktgen
@@ -549,26 +627,37 @@ class LatencyExperiment(Experiment):
         self.iter_nb = 0
         self.always_save = always_save
 
-        throughput_header = ('pkt_size,nb_cores,queues_per_core,cpu_clock,'
-                             'load,throughput\n')
+        throughput_header = (
+            "pkt_size,nb_cores,queues_per_core,cpu_clock," "load,throughput\n"
+        )
 
         if not self.base_save_name.exists():
-            with open(self.base_save_name, 'w') as f:
+            with open(self.base_save_name, "w") as f:
                 f.write(throughput_header)
 
-    def _get_save_file_name(self, pkt_size: int, cores: int, q_per_core: int,
-                            cpu_clock: int, load: int):
+    def _get_save_file_name(
+        self,
+        pkt_size: int,
+        cores: int,
+        q_per_core: int,
+        cpu_clock: int,
+        load: int,
+    ):
         stem = self.base_save_name.stem
-        stem = f'{stem}-{pkt_size}_{cores}_{q_per_core}_{cpu_clock}_{load}'
+        stem = f"{stem}-{pkt_size}_{cores}_{q_per_core}_{cpu_clock}_{load}"
         save_name = self.base_save_name.with_stem(stem)
 
         return save_name
 
     def run(self, step_progress: Progress, current_iter: int) -> None:
-        experiments = list(itertools.product(
-            self.pkt_sizes, self.nb_cores, self.queues_per_core,
-            self.cpu_clocks
-        ))
+        experiments = list(
+            itertools.product(
+                self.pkt_sizes,
+                self.nb_cores,
+                self.queues_per_core,
+                self.cpu_clocks,
+            )
+        )
 
         task_total = len(experiments) * len(self.throughput_loads)
         task_id = step_progress.add_task(self.name, total=task_total)
@@ -576,23 +665,24 @@ class LatencyExperiment(Experiment):
         for (pkt_size, cores, q_per_core, cpu_clock) in experiments:
             for i, load in enumerate(self.throughput_loads):
                 save_file_name = self._get_save_file_name(
-                    pkt_size, cores, q_per_core, cpu_clock, load)
+                    pkt_size, cores, q_per_core, cpu_clock, load
+                )
 
-                exp_str = f'{pkt_size},{cores},{q_per_core},{cpu_clock},{load}'
+                exp_str = f"{pkt_size},{cores},{q_per_core},{cpu_clock},{load}"
 
                 if save_file_name.exists():
-                    print(f'Skipping: {save_file_name}')
+                    print(f"Skipping: {save_file_name}")
                     step_progress.update(task_id, advance=1)
                     continue
 
-                step_progress.update(task_id, description=f'({exp_str})')
+                step_progress.update(task_id, description=f"({exp_str})")
 
-                if 'pcap' in self.pktgen_args:
+                if "pcap" in self.pktgen_args:
                     raise NotImplementedError
                 else:
-                    pkt_size = self.pktgen_args.get('pkt_size', pkt_size)
-                    nb_src = self.pktgen_args.get('nb_src', 1)
-                    nb_dst = self.pktgen_args.get('nb_dst', q_per_core * cores)
+                    pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
+                    nb_src = self.pktgen_args.get("nb_src", 1)
+                    nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
                     self.pktgen.set_params(pkt_size, nb_src, nb_dst)
 
                 self.dut.set_cpu_clock(cpu_clock)
@@ -620,7 +710,7 @@ class LatencyExperiment(Experiment):
                     self.pktgen.wait_transmission_done()
                 except RuntimeError as e:
                     # HACK(sadok): Should use proper Exception class.
-                    if e.args[0] != 'Error running Norman Pktgen':
+                    if e.args[0] != "Error running Norman Pktgen":
                         raise
                     save_file = False or self.always_save
 
@@ -636,24 +726,31 @@ class LatencyExperiment(Experiment):
                 # not receiving all packets back, which indicates that the DUT
                 # cannot keep up with the offered load.
                 if save_file:
-                    print('nb_rx_pkts: ', nb_rx_pkts)
-                    print('nb_pkts: ', nb_pkts)
+                    print("nb_rx_pkts: ", nb_rx_pkts)
+                    print("nb_pkts: ", nb_pkts)
 
                     if nb_rx_pkts > nb_pkts:
-                        raise RuntimeError('Received more packets than sent. '
-                                           'Measurement is unreliable.')
+                        raise RuntimeError(
+                            "Received more packets than sent. "
+                            "Measurement is unreliable."
+                        )
 
-                    print(f'Downloading file {self.pktgen.hist_file} to '
-                          f'{save_file_name}')
-                    download_file(self.pktgen.dataplane.host,
-                                  self.pktgen.hist_file, save_file_name)
+                    print(
+                        f"Downloading file {self.pktgen.hist_file} to "
+                        f"{save_file_name}"
+                    )
+                    download_file(
+                        self.pktgen.dataplane.host,
+                        self.pktgen.hist_file,
+                        save_file_name,
+                    )
                 else:
                     steps = len(self.throughput_loads) - i
                     step_progress.update(task_id, advance=steps)
                     break
 
-                with open(self.base_save_name, 'a') as f:
-                    f.write(f'{exp_str},{self.pktgen.get_rx_throughput()}\n')
+                with open(self.base_save_name, "a") as f:
+                    f.write(f"{exp_str},{self.pktgen.get_rx_throughput()}\n")
 
                 step_progress.update(task_id, advance=1)
 
@@ -661,13 +758,22 @@ class LatencyExperiment(Experiment):
 
 
 class MeasureDutExperiment(Experiment):
-    def __init__(self, name: str, iterations: int, base_save_name: Path,
-                 dut: MultiCoreDut, pktgen: NormanPktgen, pkt_sizes: list[int],
-                 nb_cores: list[int], queues_per_core: list[int],
-                 cpu_clocks: list[int], loads: list[int],
-                 target_duration: int = 20,
-                 pktgen_args: Optional[dict[str, int]] = None,
-                 verbose: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        iterations: int,
+        base_save_name: Path,
+        dut: MultiCoreDut,
+        pktgen: NormanPktgen,
+        pkt_sizes: list[int],
+        nb_cores: list[int],
+        queues_per_core: list[int],
+        cpu_clocks: list[int],
+        loads: list[int],
+        target_duration: int = 20,
+        pktgen_args: Optional[dict[str, int]] = None,
+        verbose: bool = False,
+    ) -> None:
         super().__init__(name, iterations)
         self.base_save_name = base_save_name
         self.pktgen = pktgen
@@ -682,49 +788,63 @@ class MeasureDutExperiment(Experiment):
         self.dut = dut
 
         if not self.base_save_name.exists():
-            with open(self.base_save_name, 'w') as f:
-                f.write('pkt_size,nb_cores,queues_per_core,cpu_clock,load,'
-                        'throughput\n')
+            with open(self.base_save_name, "w") as f:
+                f.write(
+                    "pkt_size,nb_cores,queues_per_core,cpu_clock,load,"
+                    "throughput\n"
+                )
 
         assert target_duration > 5
 
-    def _get_save_file_name(self, pkt_size: int, cores: int, q_per_core: int,
-                            cpu_clock: int, load: int):
+    def _get_save_file_name(
+        self,
+        pkt_size: int,
+        cores: int,
+        q_per_core: int,
+        cpu_clock: int,
+        load: int,
+    ):
         stem = self.base_save_name.stem
-        stem = f'{stem}-{pkt_size}_{cores}_{q_per_core}_{cpu_clock}_{load}'
+        stem = f"{stem}-{pkt_size}_{cores}_{q_per_core}_{cpu_clock}_{load}"
         save_name = self.base_save_name.with_stem(stem)
 
         return save_name
 
     def run(self, step_progress: Progress, current_iter: int) -> None:
-        experiments = list(itertools.product(
-            self.pkt_sizes, self.nb_cores, self.queues_per_core,
-            self.cpu_clocks, self.loads
-        ))
+        experiments = list(
+            itertools.product(
+                self.pkt_sizes,
+                self.nb_cores,
+                self.queues_per_core,
+                self.cpu_clocks,
+                self.loads,
+            )
+        )
 
         task_id = step_progress.add_task(self.name, total=len(experiments))
 
         for (pkt_size, cores, q_per_core, cpu_clock, load) in experiments:
             save_file_name = self._get_save_file_name(
-                    pkt_size, cores, q_per_core, cpu_clock, load)
+                pkt_size, cores, q_per_core, cpu_clock, load
+            )
 
-            exp_str = f'{pkt_size},{cores},{q_per_core},{cpu_clock},{load}'
+            exp_str = f"{pkt_size},{cores},{q_per_core},{cpu_clock},{load}"
 
             if save_file_name.exists():
-                print(f'Skipping: {save_file_name}')
+                print(f"Skipping: {save_file_name}")
                 step_progress.update(task_id, advance=1)
                 continue
 
-            step_progress.update(task_id, description=f'({exp_str})')
+            step_progress.update(task_id, description=f"({exp_str})")
 
             self.dut.set_cpu_clock(cpu_clock)
 
-            if 'pcap' in self.pktgen_args:
+            if "pcap" in self.pktgen_args:
                 raise NotImplementedError
             else:
-                pkt_size = self.pktgen_args.get('pkt_size', pkt_size)
-                nb_src = self.pktgen_args.get('nb_src', 1)
-                nb_dst = self.pktgen_args.get('nb_dst', q_per_core * cores)
+                pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
+                nb_src = self.pktgen_args.get("nb_src", 1)
+                nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
                 self.pktgen.set_params(pkt_size, nb_src, nb_dst)
 
             self.dut.start(cores, q_per_core)
@@ -738,8 +858,8 @@ class MeasureDutExperiment(Experiment):
             self.pktgen.stop()
             self.dut.stop()
 
-            with open(self.base_save_name, 'a') as f:
-                f.write(f'{exp_str},{self.pktgen.get_rx_throughput()}\n')
+            with open(self.base_save_name, "a") as f:
+                f.write(f"{exp_str},{self.pktgen.get_rx_throughput()}\n")
 
             step_progress.update(task_id, advance=1)
 
@@ -755,21 +875,22 @@ class PcieBwExperiment(MeasureDutExperiment):
 
         cmd = remote_command(ssh_client, PCIE_BW_COMMAND, pty=True)
         time.sleep(self.target_duration)
-        cmd.send(b'\x03')  # Ctrl+C.
+        cmd.send(b"\x03")  # Ctrl+C.
 
         watch_command(cmd, stdout=self.verbose, stderr=self.verbose)
 
         ssh_client.close()
         del ssh_client
 
-        download_file(self.dut.get_hostname(), PCIE_BW_OUT_FILE,
-                      save_file_name)
+        download_file(
+            self.dut.get_hostname(), PCIE_BW_OUT_FILE, save_file_name
+        )
 
         # Remove null bytes from file.
-        with open(save_file_name, 'rb') as f:
+        with open(save_file_name, "rb") as f:
             data = f.read()
-        with open(save_file_name, 'wb') as f:
-            f.write(data.replace(b'\x00', b''))
+        with open(save_file_name, "wb") as f:
+            f.write(data.replace(b"\x00", b""))
 
 
 class L1dMissExperiment(MeasureDutExperiment):
@@ -778,15 +899,16 @@ class L1dMissExperiment(MeasureDutExperiment):
 
         cmd = remote_command(ssh_client, L1D_MISS_COMMAND, pty=True)
         time.sleep(self.target_duration)
-        cmd.send(b'\x03')  # Ctrl+C.
+        cmd.send(b"\x03")  # Ctrl+C.
 
         watch_command(cmd, stdout=self.verbose, stderr=self.verbose)
 
         ssh_client.close()
         del ssh_client
 
-        download_file(self.dut.get_hostname(), L1D_MISS_OUT_FILE,
-                      save_file_name)
+        download_file(
+            self.dut.get_hostname(), L1D_MISS_OUT_FILE, save_file_name
+        )
 
 
 class ExperimentTracker:
@@ -795,25 +917,24 @@ class ExperimentTracker:
             TimeElapsedColumn(),
             BarColumn(),
             TimeRemainingColumn(),
-            TextColumn('{task.description}')
+            TextColumn("{task.description}"),
         )
         self.experiment_iters_progress = Progress(
-            TextColumn('  '),
+            TextColumn("  "),
             TextColumn(
-                '[bold blue]{task.fields[name]}: '
-                '{task.percentage:.0f}%'
+                "[bold blue]{task.fields[name]}: " "{task.percentage:.0f}%"
             ),
             BarColumn(),
             TimeRemainingColumn(),
-            TextColumn('{task.description}'),
+            TextColumn("{task.description}"),
         )
         self.step_progress = Progress(
-            TextColumn('  '),
+            TextColumn("  "),
             TimeElapsedColumn(),
-            TextColumn('[bold purple]'),
+            TextColumn("[bold purple]"),
             BarColumn(),
             TimeRemainingColumn(),
-            TextColumn('{task.description}')
+            TextColumn("{task.description}"),
         )
         self.progress_group = Group(
             Group(self.step_progress, self.experiment_iters_progress),
@@ -827,19 +948,22 @@ class ExperimentTracker:
     def run_experiments(self):
         with Live(self.progress_group):
             nb_exps = len(self.experiments)
-            overall_task_id = self.overall_progress.add_task('', total=nb_exps)
+            overall_task_id = self.overall_progress.add_task("", total=nb_exps)
 
             for i, exp in enumerate(self.experiments):
-                description = \
-                    f'[bold #AAAAAA]({i} out of {nb_exps} experiments)'
-                self.overall_progress.update(overall_task_id,
-                                             description=description)
-                exp.run_many(self.experiment_iters_progress,
-                             self.step_progress)
+                description = (
+                    f"[bold #AAAAAA]({i} out of {nb_exps} experiments)"
+                )
+                self.overall_progress.update(
+                    overall_task_id, description=description
+                )
+                exp.run_many(
+                    self.experiment_iters_progress, self.step_progress
+                )
                 self.overall_progress.update(overall_task_id, advance=1)
 
             self.overall_progress.update(
-                overall_task_id, description='[bold green] All done!'
+                overall_task_id, description="[bold green] All done!"
             )
 
 
@@ -861,27 +985,40 @@ nb_cycles = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
 iterations = 10
 
 
-def norman_experiments(data_dir: Path, load_bitstream: bool,
-                       lat: bool) -> list[Experiment]:
+def norman_experiments(
+    data_dir: Path, load_bitstream: bool, lat: bool
+) -> list[Experiment]:
     skip_config = not load_bitstream
-    dut_dp = NormanDataplane('1-12', DUT_HOSTNAME, '/home/sadok/norman',
-                             verbose=True, load_bitstream=load_bitstream,
-                             skip_config=skip_config, latency_opt=lat)
+    dut_dp = NormanDataplane(
+        "1-12",
+        DUT_HOSTNAME,
+        "/home/sadok/norman",
+        verbose=True,
+        load_bitstream=load_bitstream,
+        skip_config=skip_config,
+        latency_opt=lat,
+    )
     dut_dp.get_stats()
-    pktgen_dp = NormanDataplane('1-12', PKTGEN_HOSTNAME, '/home/sadok/norman',
-                                verbose=True, load_bitstream=load_bitstream,
-                                skip_config=skip_config)
+    pktgen_dp = NormanDataplane(
+        "1-12",
+        PKTGEN_HOSTNAME,
+        "/home/sadok/norman",
+        verbose=True,
+        load_bitstream=load_bitstream,
+        skip_config=skip_config,
+    )
 
-    pktgen = NormanPktgen(pktgen_dp, multicore=True, verbose=True,
-                          check_tx_rate=True)
+    pktgen = NormanPktgen(
+        pktgen_dp, multicore=True, verbose=True, check_tx_rate=True
+    )
 
-    lat_prefix = '_lat' if lat else ''
+    lat_prefix = "_lat" if lat else ""
 
     experiments: list[Experiment] = [
         PcieBwExperiment(
-            'Norman PCIe bandwidth',
+            "Norman PCIe bandwidth",
             iterations=1,
-            base_save_name=data_dir / Path(f'norman{lat_prefix}_pcie_bw.csv'),
+            base_save_name=data_dir / Path(f"norman{lat_prefix}_pcie_bw.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -889,12 +1026,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[4],
             cpu_clocks=[max_clock],
             loads=[100_000_000_000],
-            target_duration=30
+            target_duration=30,
         ),
         ThroughputExperiment(
-            'Norman throughput vs. cores',
+            "Norman throughput vs. cores",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -902,7 +1039,7 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[2, 4],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
         # ThroughputExperiment(
         #     'Norman throughput vs. cycles',
@@ -918,9 +1055,9 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
         #     precision=100_000_000
         # ),
         ThroughputExperiment(
-            'Norman throughput vs. pkt queues',
+            "Norman throughput vs. pkt queues",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -928,12 +1065,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
         ThroughputExperiment(
-            'Norman throughput vs. pkt queues (2 cores)',
+            "Norman throughput vs. pkt queues (2 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -941,12 +1078,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
         ThroughputExperiment(
-            'Norman throughput vs. pkt queues (4 cores)',
+            "Norman throughput vs. pkt queues (4 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -954,12 +1091,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
         ThroughputExperiment(
-            'Norman throughput vs. pkt queues (8 cores)',
+            "Norman throughput vs. pkt queues (8 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -967,12 +1104,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
         LatencyExperiment(
-            'Norman RTT vs. load',
+            "Norman RTT vs. load",
             iterations=1,
-            base_save_name=data_dir / Path(f'norman{lat_prefix}_hist.csv'),
+            base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64, 128, 256, 512, 1024, 1518],
@@ -980,12 +1117,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[4],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
-            always_save=True
+            always_save=True,
         ),
         LatencyExperiment(  # HACK
-            'Norman RTT vs. load LAT',
+            "Norman RTT vs. load LAT",
             iterations=1,
-            base_save_name=data_dir / Path(f'norman{lat_prefix}_hist.csv'),
+            base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=[64, 1518],
@@ -993,13 +1130,13 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[4],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
-            always_save=True
+            always_save=True,
         ),
         LatencyExperiment(
-            'Norman (desc per pkt) RTT vs. load',
+            "Norman (desc per pkt) RTT vs. load",
             iterations=1,
             base_save_name=(
-                data_dir / Path(f'norman{lat_prefix}_desc_per_pkt_hist.csv')
+                data_dir / Path(f"norman{lat_prefix}_desc_per_pkt_hist.csv")
             ),
             dut=NormanEchoDut(dut_dp, desc_per_pkt=True),
             pktgen=pktgen,
@@ -1008,14 +1145,16 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[1, 4],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
-            always_save=True
+            always_save=True,
         ),
         ThroughputExperiment(
-            'Norman Maglev throughput (1000, 1048576)',
+            "Norman Maglev throughput (1000, 1048576)",
             iterations=iterations,
             save_name=(
-                data_dir /
-                Path(f'norman{lat_prefix}_maglev_throughput_1000_1048576.csv')
+                data_dir
+                / Path(
+                    f"norman{lat_prefix}_maglev_throughput_1000_1048576.csv"
+                )
             ),
             dut=NormanMaglevDut(dut_dp, nb_backends=1000),
             pktgen=pktgen,
@@ -1025,17 +1164,14 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=1048576
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            'Norman Maglev throughput (1000, 16)',
+            "Norman Maglev throughput (1000, 16)",
             iterations=iterations,
             save_name=(
-                data_dir / 
-                Path(f'norman{lat_prefix}_maglev_throughput_1000_16.csv')
+                data_dir
+                / Path(f"norman{lat_prefix}_maglev_throughput_1000_16.csv")
             ),
             dut=NormanMaglevDut(dut_dp, nb_backends=1000),
             pktgen=pktgen,
@@ -1045,15 +1181,12 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=16
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
         ThroughputExperiment(
-            'Norman throughput vs. clock frequency',
+            "Norman throughput vs. clock frequency",
             iterations=iterations,
-            save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
+            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
             dut=NormanEchoDut(dut_dp),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -1061,17 +1194,18 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
             queues_per_core=[4],
             cpu_clocks=cpu_clocks,
             nb_cycles=[0],
-            precision=100_000_000
+            precision=100_000_000,
         ),
     ]
 
     if not lat:
         experiments.append(
             ThroughputExperiment(
-                'Norman (many dsc queues) throughput vs. pkt queues',
+                "Norman (many dsc queues) throughput vs. pkt queues",
                 iterations=iterations,
                 save_name=(
-                    data_dir / Path('norman_mult_dsc_queue_throughput.csv')),
+                    data_dir / Path("norman_mult_dsc_queue_throughput.csv")
+                ),
                 dut=NormanEchoDut(dut_dp, many_dsc_queues=True),
                 pktgen=pktgen,
                 pkt_sizes=[64],
@@ -1079,32 +1213,39 @@ def norman_experiments(data_dir: Path, load_bitstream: bool,
                 queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
                 cpu_clocks=[max_clock],
                 nb_cycles=[0],
-                precision=100_000_000
+                precision=100_000_000,
             )
         )
 
     return experiments
 
 
-def dpdk_experiments(data_dir: Path, load_bitstream: bool,
-                     dpdk_type: str) -> list[Experiment]:
+def dpdk_experiments(
+    data_dir: Path, load_bitstream: bool, dpdk_type: str
+) -> list[Experiment]:
     skip_config = not load_bitstream
-    pktgen_dp = NormanDataplane('1-12', PKTGEN_HOSTNAME, '/home/sadok/norman',
-                                verbose=True, load_bitstream=load_bitstream,
-                                skip_config=skip_config)
+    pktgen_dp = NormanDataplane(
+        "1-12",
+        PKTGEN_HOSTNAME,
+        "/home/sadok/norman",
+        verbose=True,
+        load_bitstream=load_bitstream,
+        skip_config=skip_config,
+    )
 
     # We use a fixed large number of flows to make good use of RSS. This makes
     # sure that we are being generous to DPDK.
     nb_dst = 1024
 
-    pktgen = NormanPktgen(pktgen_dp, multicore=False, verbose=True,
-                          check_tx_rate=True)
+    pktgen = NormanPktgen(
+        pktgen_dp, multicore=False, verbose=True, check_tx_rate=True
+    )
 
     experiments: list[Experiment] = [
         PcieBwExperiment(
-            'DPDK PCIe bandwidth',
+            "DPDK PCIe bandwidth",
             iterations=1,
-            base_save_name=data_dir / Path(f'dpdk_{dpdk_type}_pcie_bw.csv'),
+            base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_pcie_bw.csv"),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -1113,17 +1254,14 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             loads=[100_000_000_000],
             target_duration=30,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=nb_dst
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
         ThroughputExperiment(
-            'DPDK Maglev throughput (1000, 1048576)',
+            "DPDK Maglev throughput (1000, 1048576)",
             iterations=iterations,
             save_name=(
-                data_dir /
-                Path(f'dpdk_{dpdk_type}_maglev_throughput_1000_1048576.csv')
+                data_dir
+                / Path(f"dpdk_{dpdk_type}_maglev_throughput_1000_1048576.csv")
             ),
             dut=DpdkMaglevDut(DUT_HOSTNAME, nb_backends=1000),
             pktgen=pktgen,
@@ -1133,17 +1271,14 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=1048576
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            'DPDK Maglev throughput (1000, 16)',
+            "DPDK Maglev throughput (1000, 16)",
             iterations=iterations,
             save_name=(
-                data_dir /
-                Path(f'dpdk_{dpdk_type}_maglev_throughput_1000_16.csv')
+                data_dir
+                / Path(f"dpdk_{dpdk_type}_maglev_throughput_1000_16.csv")
             ),
             dut=DpdkMaglevDut(DUT_HOSTNAME, nb_backends=1000),
             pktgen=pktgen,
@@ -1153,15 +1288,12 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=16
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
         ThroughputExperiment(
-            'DPDK throughput vs. cores',
+            "DPDK throughput vs. cores",
             iterations=iterations,
-            save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
+            save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -1170,15 +1302,12 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=nb_dst
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
         LatencyExperiment(
-            'DPDK RTT vs. load',
+            "DPDK RTT vs. load",
             iterations=1,
-            base_save_name=data_dir / Path(f'dpdk_{dpdk_type}_hist.csv'),
+            base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_hist.csv"),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -1187,15 +1316,12 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=nb_dst
-            ),
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
         ThroughputExperiment(
-            'DPDK throughput vs. cycles',
+            "DPDK throughput vs. cycles",
             iterations=iterations,
-            save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
+            save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
@@ -1204,15 +1330,12 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=[max_clock],
             nb_cycles=nb_cycles,
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=nb_dst
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
         ThroughputExperiment(
-            'DPDK throughput vs. clock frequency',
+            "DPDK throughput vs. clock frequency",
             iterations=iterations,
-            save_name=data_dir / Path(f'dpdk_{dpdk_type}_throughput.csv'),
+            save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
             dut=DpdkEchoDut(DUT_HOSTNAME),
             pktgen=pktgen,
             pkt_sizes=[64, 1024, 1518],
@@ -1221,10 +1344,7 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
             cpu_clocks=cpu_clocks,
             nb_cycles=[0],
             precision=100_000_000,
-            pktgen_args=dict(
-                nb_src=1,
-                nb_dst=nb_dst
-            )
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
     ]
 
@@ -1232,13 +1352,24 @@ def dpdk_experiments(data_dir: Path, load_bitstream: bool,
 
 
 @click.command()
-@click.argument('data_dir')
-@click.option('--load-bitstream/--no-load-bitstream', default=True,
-              show_default=True, help='Enable/Disable FPGA bitstream reload.')
-@click.option('--dpdk', type=click.Choice(['e810'], case_sensitive=False),
-              help='Run experiments for DPDK instead of Norman.')
-@click.option('--lat/--tpt', default=False, show_default=True,
-              help='Throughput/Latency optimized (for Norman only)')
+@click.argument("data_dir")
+@click.option(
+    "--load-bitstream/--no-load-bitstream",
+    default=True,
+    show_default=True,
+    help="Enable/Disable FPGA bitstream reload.",
+)
+@click.option(
+    "--dpdk",
+    type=click.Choice(["e810"], case_sensitive=False),
+    help="Run experiments for DPDK instead of Norman.",
+)
+@click.option(
+    "--lat/--tpt",
+    default=False,
+    show_default=True,
+    help="Throughput/Latency optimized (for Norman only)",
+)
 def main(data_dir, load_bitstream, dpdk, lat):
     data_dir = Path(data_dir)
 
@@ -1255,5 +1386,5 @@ def main(data_dir, load_bitstream, dpdk, lat):
     exp_tracker.run_experiments()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

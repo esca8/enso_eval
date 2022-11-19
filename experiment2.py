@@ -1370,7 +1370,13 @@ def dpdk_experiments(
     show_default=True,
     help="Throughput/Latency optimized (for Norman only)",
 )
-def main(data_dir, load_bitstream, dpdk, lat):
+@click.option(
+    "--filter",
+    "-f",
+    multiple=True,
+    help="Filter experiments by name. Multiple filters are treated as OR.",
+)
+def main(data_dir, load_bitstream, dpdk, lat, filter):
     data_dir = Path(data_dir)
 
     if dpdk is not None:
@@ -1381,6 +1387,12 @@ def main(data_dir, load_bitstream, dpdk, lat):
     exp_tracker = ExperimentTracker()
 
     for exp in experiments:
+        if filter:
+            for f in filter:
+                if f in exp.name:
+                    break
+            else:
+                continue
         exp_tracker.add_experiment(exp)
 
     exp_tracker.run_experiments()

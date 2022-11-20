@@ -4,3 +4,4 @@ pps*.txt
 *.pdf
 *.pyc
 build
+*.log

@@ -6,7 +6,7 @@ import time
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TextIO, Union
 
 import click
 import paramiko
@@ -62,12 +62,25 @@ TOOLS_PATH = f"{NORMAN_EVAL_PATH}/tools"
 CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/change-ddio"
 
 NORMAN_DUT_PCIE_ADDR = "65:00.0"
+NORMAN_DUT_FPGA_ID = "1-12"
 
 DPDK_MEM_CHANNELS = 4
 DPDK_DUT_PCIE_ADDR = "17:00.1"
 
+# We use Norman Pktgen (at PKTGEN_HOSTNAME) to test both Norman and DPDK.
+PKTGEN_PCIE_ADDR_NORMAN = "0000:65:00.0"  # Pktgen used to test Norman.
+# PKTGEN_PCIE_ADDR_DPDK = "0000:17:00.0"  # Pktgen used to test DPDK.
+PKTGEN_PCIE_ADDR_DPDK = "0000:65:00.0"  # Using same FPGA for both experiments.
+
+PKTGEN_NORMAN_FPGA_ID = "1-12"
+# PKTGEN_DPDK_FPGA_ID = "1-13"
+PKTGEN_DPDK_FPGA_ID = "1-12"  # Using same FPGA for both experiments.
+
 DEFAULT_NB_LLC_WAYS = 11  # Skylake.
 DEFAULT_NB_DDIO_WAYS = 2
+
+DUT_LOG_FILE = "dut.log"
+PKTGEN_LOG_FILE = "pktgen.log"
 
 
 def set_remote_ddio_ways(
@@ -118,6 +131,9 @@ def set_remote_ddio_ways(
 
 
 class Dut:
+    def __init__(self, log_file: Union[bool, TextIO] = False) -> None:
+        self.log_file = log_file
+
     def start(self) -> None:
         raise NotImplementedError
 
@@ -157,7 +173,10 @@ class MultiCoreDut(Dut):
         pcie_device_addr: str,
         nb_llc_ways: int = DEFAULT_NB_LLC_WAYS,
         nb_ddio_ways: int = DEFAULT_NB_DDIO_WAYS,
+        **kwargs: Any,
     ) -> None:
+        super().__init__(**kwargs)
+
         self.core_clocks = {}
         self.last_ddio_setting = {}
         self.cpu_clock = (cpu_clock,)
@@ -244,7 +263,7 @@ class NormanEchoDut(MultiCoreDut):
         port: int = 80,
         many_dsc_queues: bool = False,
         verbose: bool = False,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ) -> None:
         super().__init__(cpu_clock, pcie_device_addr, **kwargs)
 
@@ -355,7 +374,7 @@ class NormanMaglevDut(NormanEchoDut):
         dataplane: NormanDataplane,
         pcie_device_addr: str,
         nb_backends: int,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ) -> None:
         super().__init__(dataplane, pcie_device_addr, **kwargs)
 
@@ -419,7 +438,7 @@ class DpdkEchoDut(MultiCoreDut):
         pcie_device_addr: str,
         cpu_clock: int = 0,
         verbose: bool = False,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ) -> None:
         super().__init__(cpu_clock, pcie_device_addr, **kwargs)
 
@@ -533,7 +552,7 @@ class DpdkMaglevDut(DpdkEchoDut):
         hostname: str,
         pcie_device_addr: str,
         nb_backends: int,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ) -> None:
         super().__init__(hostname, pcie_device_addr, **kwargs)
         self.nb_backends = nb_backends
@@ -1093,37 +1112,52 @@ def norman_experiments(
     data_dir: Path, load_bitstream: bool, lat: bool
 ) -> list[Experiment]:
     skip_config = not load_bitstream
+
+    dut_log_file = open(DUT_LOG_FILE, "a")
+    pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
+
     dut_dp = NormanDataplane(
-        "1-12",
+        NORMAN_DUT_FPGA_ID,
         DUT_HOSTNAME,
-        "/home/sadok/norman",
+        NORMAN_PATH,
         verbose=True,
+        log_file=dut_log_file,
         load_bitstream=load_bitstream,
         skip_config=skip_config,
         latency_opt=lat,
     )
     dut_dp.get_stats()
     pktgen_dp = NormanDataplane(
-        "1-12",
+        PKTGEN_NORMAN_FPGA_ID,
         PKTGEN_HOSTNAME,
-        "/home/sadok/norman",
+        NORMAN_PATH,
         verbose=True,
+        log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
         skip_config=skip_config,
     )
 
     pktgen = NormanPktgen(
-        pktgen_dp, multicore=True, verbose=True, check_tx_rate=True
+        pktgen_dp,
+        multicore=True,
+        verbose=True,
+        check_tx_rate=True,
+        pcie_addr=PKTGEN_PCIE_ADDR_NORMAN,
+        log_file=pktgen_log_file,
     )
 
     lat_prefix = "_lat" if lat else ""
 
-    experiments: list[Experiment] = [
+    experiments: list[
+        PcieBwExperiment | ThroughputExperiment | LatencyExperiment
+    ] = [
         PcieBwExperiment(
             "Norman PCIe bandwidth",
             iterations=1,
             base_save_name=data_dir / Path(f"norman{lat_prefix}_pcie_bw.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1, 2, 4, 8],
@@ -1136,7 +1170,9 @@ def norman_experiments(
             "Norman throughput vs. cores",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
@@ -1150,7 +1186,7 @@ def norman_experiments(
         #     'Norman throughput vs. cycles',
         #     iterations=iterations,
         #     save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
-        #     dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+        #     dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file),
         #     pktgen=pktgen,
         #     pkt_sizes=[64, 1518],
         #     nb_cores=[1],
@@ -1164,7 +1200,9 @@ def norman_experiments(
             "Norman throughput vs. pkt queues",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1178,7 +1216,9 @@ def norman_experiments(
             "Norman throughput vs. pkt queues (2 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[2],
@@ -1192,7 +1232,9 @@ def norman_experiments(
             "Norman throughput vs. pkt queues (4 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[4],
@@ -1206,7 +1248,9 @@ def norman_experiments(
             "Norman throughput vs. pkt queues (8 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[8],
@@ -1220,7 +1264,9 @@ def norman_experiments(
             "Norman RTT vs. load",
             iterations=1,
             base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64, 128, 256, 512, 1024, 1518],
             nb_cores=[1],
@@ -1233,7 +1279,9 @@ def norman_experiments(
             "Norman RTT vs. load LAT",
             iterations=1,
             base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64, 1518],
             nb_cores=[1],
@@ -1248,7 +1296,12 @@ def norman_experiments(
             base_save_name=(
                 data_dir / Path(f"norman{lat_prefix}_desc_per_pkt_hist.csv")
             ),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR, desc_per_pkt=True),
+            dut=NormanEchoDut(
+                dut_dp,
+                NORMAN_DUT_PCIE_ADDR,
+                desc_per_pkt=True,
+                log_file=dut_log_file,
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1],
@@ -1267,7 +1320,10 @@ def norman_experiments(
                 )
             ),
             dut=NormanMaglevDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, nb_backends=1000
+                dut_dp,
+                NORMAN_DUT_PCIE_ADDR,
+                nb_backends=1000,
+                log_file=dut_log_file,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -1287,7 +1343,10 @@ def norman_experiments(
                 / Path(f"norman{lat_prefix}_maglev_throughput_1000_16.csv")
             ),
             dut=NormanMaglevDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, nb_backends=1000
+                dut_dp,
+                NORMAN_DUT_PCIE_ADDR,
+                nb_backends=1000,
+                log_file=dut_log_file,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -1303,7 +1362,9 @@ def norman_experiments(
             "Norman throughput vs. clock frequency",
             iterations=iterations,
             save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR),
+            dut=NormanEchoDut(
+                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1344,11 +1405,16 @@ def dpdk_experiments(
     data_dir: Path, load_bitstream: bool, dpdk_type: str
 ) -> list[Experiment]:
     skip_config = not load_bitstream
+
+    dut_log_file = open(DUT_LOG_FILE, "a")
+    pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
+
     pktgen_dp = NormanDataplane(
-        "1-12",
+        PKTGEN_DPDK_FPGA_ID,
         PKTGEN_HOSTNAME,
-        "/home/sadok/norman",
+        NORMAN_PATH,
         verbose=True,
+        log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
         skip_config=skip_config,
     )
@@ -1358,15 +1424,24 @@ def dpdk_experiments(
     nb_dst = 1024
 
     pktgen = NormanPktgen(
-        pktgen_dp, multicore=False, verbose=True, check_tx_rate=True
+        pktgen_dp,
+        multicore=True,
+        verbose=True,
+        check_tx_rate=True,
+        pcie_addr=PKTGEN_PCIE_ADDR_DPDK,
+        log_file=pktgen_log_file,
     )
 
-    experiments: list[Experiment] = [
+    experiments: list[
+        PcieBwExperiment | ThroughputExperiment | LatencyExperiment
+    ] = [
         PcieBwExperiment(
             "DPDK PCIe bandwidth",
             iterations=1,
             base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_pcie_bw.csv"),
-            dut=DpdkEchoDut(DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR),
+            dut=DpdkEchoDut(
+                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1, 2, 4, 8],
@@ -1384,7 +1459,10 @@ def dpdk_experiments(
                 / Path(f"dpdk_{dpdk_type}_maglev_throughput_1000_1048576.csv")
             ),
             dut=DpdkMaglevDut(
-                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, nb_backends=1000
+                DUT_HOSTNAME,
+                DPDK_DUT_PCIE_ADDR,
+                nb_backends=1000,
+                log_file=dut_log_file,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -1404,7 +1482,10 @@ def dpdk_experiments(
                 / Path(f"dpdk_{dpdk_type}_maglev_throughput_1000_16.csv")
             ),
             dut=DpdkMaglevDut(
-                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, nb_backends=1000
+                DUT_HOSTNAME,
+                DPDK_DUT_PCIE_ADDR,
+                nb_backends=1000,
+                log_file=dut_log_file,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -1420,7 +1501,9 @@ def dpdk_experiments(
             "DPDK throughput vs. cores",
             iterations=iterations,
             save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
-            dut=DpdkEchoDut(DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR),
+            dut=DpdkEchoDut(
+                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
@@ -1435,7 +1518,9 @@ def dpdk_experiments(
             "DPDK RTT vs. load",
             iterations=1,
             base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_hist.csv"),
-            dut=DpdkEchoDut(DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR),
+            dut=DpdkEchoDut(
+                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1449,7 +1534,9 @@ def dpdk_experiments(
             "DPDK throughput vs. cycles",
             iterations=iterations,
             save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
-            dut=DpdkEchoDut(DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR),
+            dut=DpdkEchoDut(
+                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1464,7 +1551,9 @@ def dpdk_experiments(
             "DPDK throughput vs. clock frequency",
             iterations=iterations,
             save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
-            dut=DpdkEchoDut(DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR),
+            dut=DpdkEchoDut(
+                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64, 1024, 1518],
             nb_cores=[1],

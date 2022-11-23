@@ -59,7 +59,7 @@ NORMAN_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/norman_maglev"
 DPDK_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/dpdk_maglev"
 
 TOOLS_PATH = f"{NORMAN_EVAL_PATH}/tools"
-CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/change-ddio"
+CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/ddio-bench/change-ddio"
 
 NORMAN_DUT_PCIE_ADDR = "65:00.0"
 NORMAN_DUT_FPGA_ID = "1-12"

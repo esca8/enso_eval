@@ -88,6 +88,7 @@ def set_remote_ddio_ways(
     device_bus: str,
     nb_ways: int,
     total_nb_ways: int,
+    log_file: Union[bool, TextIO] = False,
 ) -> None:
     """Set the number of ways for the DDIO on a remote host.
 
@@ -103,9 +104,11 @@ def set_remote_ddio_ways(
     device_bus = device_bus.split("0x")[-1]
 
     cmd = remote_command(
-        ssh_client, f"{CHANGE_DDIO_CMD} 0x{device_bus} {enable_ddio}"
+        ssh_client,
+        f"{CHANGE_DDIO_CMD} 0x{device_bus} {enable_ddio}",
+        print_command=True,
     )
-    watch_command(cmd, stdout=False, stderr=False)
+    watch_command(cmd, stdout=log_file, stderr=log_file)
     status = cmd.recv_exit_status()
     if status != 0:
         raise RuntimeError(f'Could not change DDIO for bus "{device_bus}"')
@@ -122,6 +125,7 @@ def set_remote_ddio_ways(
     full_mask = (1 << total_nb_ways) - 1
     ddio_mask = (full_mask << (total_nb_ways - nb_ways)) & full_mask
     cmd = remote_command(ssh_client, f"sudo wrmsr 0xc8b {hex(ddio_mask)}")
+    watch_command(cmd, stdout=log_file, stderr=log_file)
     status = cmd.recv_exit_status()
     if status != 0:
         raise RuntimeError(
@@ -194,6 +198,7 @@ class MultiCoreDut(Dut):
 
     def set_ddio_ways(self, nb_ways: int) -> None:
         self.nb_ddio_ways = nb_ways
+        self.apply_ddio_ways()
 
     def get_ssh_client(self) -> paramiko.SSHClient:
         raise NotImplementedError
@@ -229,6 +234,7 @@ class MultiCoreDut(Dut):
             device_bus,
             self.nb_ddio_ways,
             self.nb_llc_ways,
+            self.log_file,
         )
         self.last_ddio_setting[device_bus] = self.nb_ddio_ways
 
@@ -501,8 +507,8 @@ class DpdkEchoDut(MultiCoreDut):
             self.sw_instance,
             keyboard_int=self.stop,
             stop_pattern="Starting core 0 with first queue 0",
-            stdout=self.verbose,
-            stderr=self.verbose,
+            stdout=self.log_file,
+            stderr=self.log_file,
         )
 
         # If the sw instance already finished, something wrong happened.
@@ -515,7 +521,7 @@ class DpdkEchoDut(MultiCoreDut):
 
         self.sw_instance.send(b"\x03")  # Ctrl+C.
         watch_command(
-            self.sw_instance, stdout=self.verbose, stderr=self.verbose
+            self.sw_instance, stdout=self.log_file, stderr=self.log_file
         )
 
         ssh_client = self.get_ssh_client()

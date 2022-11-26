@@ -21,13 +21,15 @@ make
 
 # Maglev.
 cd $SCRIPT_DIR/maglev
-mkdir -p build
-cd build
-cmake ..
+rm -rf build_release
+mkdir -p build_release
+cd build_release
+cmake -DCMAKE_BUILD_TYPE=Release ..
 make
 
 # Norman baseline.
 cd $SCRIPT_DIR/NormanBaseline
+rm -rf build
 mkdir -p build
 cd build
 cmake ..

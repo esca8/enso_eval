@@ -47,6 +47,7 @@ NORMAN_EVAL_PATH = "/home/sadok/norman_eval"
 RUN_NORMAN_ECHO_CMD = f"sudo {NORMAN_PATH}/software/build/examples/app"
 RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = RUN_NORMAN_ECHO_CMD
 RUN_DPDK_ECHO_CMD = f"sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server"
+RUN_SETUP_CMD = f"sudo {NORMAN_EVAL_PATH}/setup.sh"
 
 PCIE_BW_OUT_FILE = "/home/sadok/pcie_out.csv"
 PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
@@ -1152,6 +1153,16 @@ def norman_experiments(
         log_file=pktgen_log_file,
     )
 
+    # Run setup.
+    ssh_client = get_ssh_client(DUT_HOSTNAME)
+    setup_cmd = remote_command(
+        ssh_client, RUN_SETUP_CMD, pty=True, print_command=True
+    )
+    watch_command(setup_cmd, stdout=dut_log_file, stderr=dut_log_file)
+
+    ssh_client.close()
+    del ssh_client
+
     lat_prefix = "_lat" if lat else ""
 
     experiments: list[
@@ -1437,6 +1448,16 @@ def dpdk_experiments(
         pcie_addr=PKTGEN_PCIE_ADDR_DPDK,
         log_file=pktgen_log_file,
     )
+
+    # Run setup.
+    ssh_client = get_ssh_client(DUT_HOSTNAME)
+    setup_cmd = remote_command(
+        ssh_client, RUN_SETUP_CMD, pty=True, print_command=True
+    )
+    watch_command(setup_cmd, stdout=dut_log_file, stderr=dut_log_file)
+
+    ssh_client.close()
+    del ssh_client
 
     experiments: list[
         PcieBwExperiment | ThroughputExperiment | LatencyExperiment

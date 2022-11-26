@@ -333,8 +333,8 @@ class NormanEchoDut(MultiCoreDut):
             watch_command(
                 sw_inst,
                 keyboard_int=self.stop,
-                stdout=self.verbose,
-                stderr=self.verbose,
+                stdout=self.log_file,
+                stderr=self.log_file,
                 stop_pattern="Starting...",
             )
 
@@ -350,7 +350,7 @@ class NormanEchoDut(MultiCoreDut):
             sw_inst.send(b"\x03")  # Ctrl+C.
 
         for sw_inst in self.sw_instances:
-            watch_command(sw_inst, stdout=self.verbose, stderr=self.verbose)
+            watch_command(sw_inst, stdout=self.log_file, stderr=self.log_file)
 
         # Set clocks back to maximum.
         set_remote_host_clock(

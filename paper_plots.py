@@ -22,6 +22,7 @@ from pubplot.document_classes import usenix
 
 SYSTEM_NAME = "Ensō"
 SYSTEM_NAME_SHORT = "Ensō"
+BUFFER_NAME_PLURAL = "Ensō Pipes"
 
 inches_per_pt = 1.0 / 72.27
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
@@ -107,8 +108,8 @@ style = {
     # 'font.family': 'Times New Roman',
     "font.family": "serif",
     "font.size": doc.footnotesize,
-    "axes.labelsize": doc.small,
-    "legend.fontsize": doc.footnotesize,
+    "axes.labelsize": doc.footnotesize,
+    "legend.fontsize": doc.scriptsize,
     "xtick.labelsize": doc.footnotesize,
     "ytick.labelsize": doc.footnotesize,
     "patch.linewidth": 0.2,
@@ -699,28 +700,28 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
-            "ddio_ways": "2",
+            # "ddio_ways": "2",
         },
         "norman_syn": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
-            "ddio_ways": "2",
+            # "ddio_ways": "2",
         },
         "e810_cached": {
             "pkt_size": "64",
             "queues_per_core": "1",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
-            "ddio_ways": "2",
+            # "ddio_ways": "2",
         },
         "e810_syn": {
             "pkt_size": "64",
             "queues_per_core": "1",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
-            "ddio_ways": "2",
+            # "ddio_ways": "2",
         },
     }
     __generic_plot_rate_vs_cores(
@@ -949,7 +950,7 @@ def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
         ax.tick_params("y", length=0)
         ax.tick_params("x", length=0)
 
-        plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+        plt.legend(bbox_to_anchor=(1, 1.05))
         fig.tight_layout(pad=tight_layout_pad)
 
         fig_name = f"throughput_vs_cpu_clock_{base_config_key}"
@@ -1039,7 +1040,7 @@ def plot_throughput_vs_cycles(data_dir: Path, dest_dir: Path) -> None:
         ax.set_xlabel("Number of cycles")
         ax.set_ylabel("Throughput (Gbps)")
 
-        plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+        plt.legend(bbox_to_anchor=(1, 1.05))
         fig.tight_layout(pad=tight_layout_pad)
 
         fig_name = f"throughput_vs_cycles_{base_config_key}"
@@ -1172,9 +1173,9 @@ def _generic_plot_rtt_vs_load(
     )
 
     if legend_kwargs is not None:
-        plt.legend(fontsize=doc.footnotesize, **legend_kwargs)
+        plt.legend(**legend_kwargs)
     else:
-        plt.legend(fontsize=doc.footnotesize)
+        plt.legend()
 
     fig.tight_layout(pad=tight_layout_pad)
 
@@ -1593,7 +1594,7 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
 
-    plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+    plt.legend(bbox_to_anchor=(1, 1.05))
 
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_yticks([0, 10, 20, 30, 40, 50])
@@ -1648,7 +1649,7 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
 
-    plt.legend(fontsize=doc.footnotesize, bbox_to_anchor=(1, 1.05))
+    plt.legend(bbox_to_anchor=(1, 1.05))
 
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_yticks([0, 10, 20, 30, 40, 50])
@@ -1752,7 +1753,7 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
 
     xtick_labels = nb_queues_list
     bar_plot(
-        "Number of FlexBuffers",
+        f"Number of {BUFFER_NAME_PLURAL}",
         "Packet rate (Mpps)",
         xtick_labels,
         data,
@@ -1816,7 +1817,7 @@ def plot_latency_cdf(data_dir: Path, dest_dir: Path) -> None:
     fig.tight_layout(pad=tight_layout_pad)
 
     # plt.legend(loc='upper left', fontsize=doc.footnotesize)
-    plt.legend(loc="lower right", fontsize=doc.footnotesize)
+    plt.legend(loc="lower right")
 
     fig_name = "latency_cdf"
     plt.savefig(dest_dir / f"{fig_name}.pdf")
@@ -1918,7 +1919,7 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
 
     ax.set_xticks([0, 1, 2, 3, 4, 5, 6, 7])
 
-    plt.legend(fontsize=doc.footnotesize)
+    plt.legend()
 
     ax.set_xlabel("Offered load (Mops)")
     ax.set_ylabel(r"Latency ({\textmu}s)")
@@ -1927,6 +1928,8 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
     ax.tick_params("x", length=0)
 
     fig.tight_layout(pad=tight_layout_pad)
+
+    ax.text(5.5, 40, "Packet loss", color="#2ca02c", rotation=90.0)
 
     plt.savefig(dest_dir / f"{fig_name}.pdf")
     plt.savefig(dest_dir / f"{fig_name}.png")

@@ -18,6 +18,7 @@ link_libraries("norman")
 link_libraries("hs")
 
 link_libraries(pthread)
+link_libraries(pcap)
 
 add_executable(
     dpdk_log_aggregator
@@ -35,4 +36,9 @@ add_executable(
     test_log_aggregator
     test_log_aggregator.cpp
     build_regex_database.cpp
+)
+
+add_executable(
+    generate_pcap_from_log
+    generate_pcap_from_log.cpp
 )

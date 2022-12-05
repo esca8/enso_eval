@@ -141,7 +141,6 @@ int main(int argc, char** argv) {
 
           if (likely(recv_len > 0)) {
             nb_matches += log_aggregator.lookup(buf, recv_len, socket_fd);
-            // log_aggregator.lookup(buf, recv_len, 0);
 
             ++nb_batches;
             recv_bytes += recv_len;

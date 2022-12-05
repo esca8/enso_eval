@@ -27,14 +27,11 @@
 // Uncomment to save extended stats.
 // #define SAVE_STATS
 
-// Uncomment to enable copy to an aggregate buffer.
-// #define COPY_TO_BUFFER
-
 // Number of CLI arguments.
 #define NB_CLI_ARGS 1
 
-#define RX_RING_SIZE 4048
-#define TX_RING_SIZE 4048
+#define RX_RING_SIZE 4096
+#define TX_RING_SIZE 4096
 
 #define MIN_NUM_MBUFS 8192
 #define MBUF_CACHE_SIZE 250
@@ -254,11 +251,6 @@ static int lcore_work(void* arg) {
 
   printf("Starting core %u with first queue %u\n", lcore_id, first_queue);
 
-#ifdef COPY_TO_BUFFER
-  uint8_t aggregate_buf[BURST_SIZE * 1536];  // 1536 is the max packet size
-                                             // aligned to 64 bytes.
-#endif
-
   /* Run until the application quits or is killed. */
   while (!quit) {
     for (uint32_t q_offset = 0; q_offset < nb_queues; ++q_offset) {
@@ -270,26 +262,12 @@ static int lcore_work(void* arg) {
 
       rx_stats[q_offset] += nb_rx;
 
-#ifdef COPY_TO_BUFFER
-      uint32_t buf_offset = 0;
-#endif  // COPY_TO_BUFFER
-
       for (uint16_t i = 0; i < nb_rx; ++i) {
         uint8_t* buf = rte_pktmbuf_mtod_offset(bufs[i], uint8_t*, 0);
         uint32_t len = rte_pktmbuf_pkt_len(bufs[i]);
 
-#ifdef COPY_TO_BUFFER
-        uint32_t aligned_len = RTE_ALIGN(len, 64);
-        memcpy(aggregate_buf + buf_offset, buf, aligned_len);
-        buf_offset += len;
-#else
         nb_matches += log_aggregator.lookup(buf, len, q_offset);
-#endif  // COPY_TO_BUFFER
       }
-
-#ifdef COPY_TO_BUFFER
-      nb_matches += log_aggregator.lookup(aggregate_buf, buf_offset, q_offset);
-#endif  // COPY_TO_BUFFER
 
       uint16_t buf;
       for (buf = 0; buf < nb_rx; buf++) {

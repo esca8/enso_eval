@@ -20,8 +20,8 @@ import numpy as np
 from pubplot import Document
 from pubplot.document_classes import usenix
 
-SYSTEM_NAME = "FlexBuffers"
-SYSTEM_NAME_SHORT = "FB"
+SYSTEM_NAME = "Ensō"
+SYSTEM_NAME_SHORT = "Ensō"
 
 inches_per_pt = 1.0 / 72.27
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0

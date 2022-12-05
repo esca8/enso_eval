@@ -181,6 +181,60 @@ def bar_subplot(
         ax.grid(visible=False, axis="x")
 
 
+def line_subplot(
+    ax,
+    xlabel,
+    ylabel,
+    xtick_labels,
+    data,
+    sec_y_scal_factor=None,
+    sec_y_label=None,
+    width_scale=0.7,
+):
+    x = np.arange(len(xtick_labels))  # The xtick_labels locations.
+    nb_catgs = len(data)
+    bar_width = width_scale / nb_catgs  # The width of the bars.
+    offset = bar_width * (1 - nb_catgs) / 2
+
+    # for d in data:
+    for d, color, hatch in zip(data, cycle(palette), cycle(hatch_list)):
+        ax.bar(
+            x + offset,
+            d["medians"],
+            bar_width,
+            yerr=d["errors"],
+            label=d["label"],
+            fill=False,
+            hatch=hatch,
+            edgecolor=color,
+            error_kw=dict(
+                elinewidth=elinewidth, capsize=capsize, capthick=capthick
+            ),
+        )
+        offset += bar_width
+
+    if xlabel is not None:
+        ax.set_xlabel(xlabel)
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
+    ax.set_xticks(x)
+    ax.set_xticklabels(xtick_labels)
+
+    if sec_y_scal_factor is not None:
+        ax2 = ax.twinx()
+        min_lim, max_lim = ax.get_ylim()
+        ax2.set_ylim(min_lim * sec_y_scal_factor, max_lim * sec_y_scal_factor)
+        if sec_y_label is not None:
+            ax2.set_ylabel(sec_y_label)
+        ax.tick_params("x", length=0)
+        ax2.tick_params("x", length=0)
+        ax.grid(visible=False)
+        ax2.grid(visible=False)
+    else:
+        ax.tick_params(axis="both", length=0)
+        ax.grid(visible=False, axis="x")
+
+
 def bar_plot(
     xlabel,
     ylabel,
@@ -335,6 +389,95 @@ def __generic_plot_rate_vs_cores(
         legend_kwargs=legend_kwargs,
         **kwargs,
     )
+
+
+def __generic_plot_rate_vs_ddio_ways(
+    data_dir: Path,
+    dest_dir: Path,
+    configs: dict[str, tuple[str, Path]],
+    data_filter: dict[str, dict[str, str]],
+    fig_name: str,
+    legend_kwargs,
+    use_rates: bool = False,
+    use_throughput=True,
+    set_figsize=None,
+    show_eth_line_on_legend=True,
+) -> None:
+    ddio_ways_list = [0, 1, 2, 4, 8, 11]
+    fig, ax = plt.subplots()
+
+    for config_name, (label, config_file) in configs.items():
+        rate_by_ddio_ways = defaultdict(list)
+        throughput_by_ddio_ways = defaultdict(list)
+        with open(data_dir / config_file, newline="") as f:
+            rd = csv.DictReader(f)
+            for row in rd:
+                if filter_row(row, data_filter[config_name]):
+                    continue
+
+                ddio_ways = int(row["ddio_ways"])
+                pkt_size = int(row["pkt_size"])
+                if use_rates:
+                    assert pkt_size == 64
+                throughput = float(row["throughput"])
+                packet_rate_mpps = (throughput / ((pkt_size + 20) * 8)) / 1e6
+                rate_by_ddio_ways[ddio_ways].append(packet_rate_mpps)
+                throughput_by_ddio_ways[ddio_ways].append(throughput * 1e-9)
+
+        rate_medians = []
+        rate_errors = []
+        print(config_name)
+
+        for ddio_ways in ddio_ways_list:
+            if use_rates:
+                rates = rate_by_ddio_ways[ddio_ways]
+            else:
+                rates = throughput_by_ddio_ways[ddio_ways]
+            print(ddio_ways, rates)
+
+            rates.sort()
+            rates = rates[1:-1]  # Remove min and max.
+
+            median = statistics.median(rates)
+            if len(rates) < 2:
+                stddev = 0
+                warn("Not enough samples to calculate stddev")
+            else:
+                stddev = statistics.stdev(rates)
+            rate_medians.append(median)
+            rate_errors.append(stddev)
+
+        ax.errorbar(
+            ddio_ways_list, rate_medians, yerr=rate_errors, label=label
+        )
+
+    if use_rates and use_throughput:
+        y_label = "Packet rate (Mpps)"
+    elif use_throughput:
+        y_label = "Throughput (Gbps)"
+        ax.set_ylim(0, 100)
+    elif use_rates:
+        y_label = "Packet rate (Mpps)"
+        ax.set_ylim(0, 150)
+    else:
+        raise RuntimeError("Must choose throughput or rate")
+
+    ax.set_xlabel("Number of DDIO ways")
+    ax.set_ylabel(y_label)
+
+    if legend_kwargs is None:
+        ax.legend()
+    else:
+        ax.legend(**legend_kwargs)
+
+    if set_figsize is None:
+        set_figsize = figsize
+
+    fig.set_size_inches(*set_figsize)
+    fig.tight_layout(pad=0.1)
+
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
+    plt.savefig(dest_dir / f"{fig_name}.png")
 
 
 def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
@@ -556,24 +699,28 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
+            "ddio_ways": "2",
         },
         "norman_syn": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
+            "ddio_ways": "2",
         },
         "e810_cached": {
             "pkt_size": "64",
             "queues_per_core": "1",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
+            "ddio_ways": "2",
         },
         "e810_syn": {
             "pkt_size": "64",
             "queues_per_core": "1",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
+            "ddio_ways": "2",
         },
     }
     __generic_plot_rate_vs_cores(
@@ -582,6 +729,131 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
         configs,
         data_filter,
         "maglev",
+        use_rates=True,
+        use_throughput=False,
+        legend_kwargs=dict(
+            loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
+        ),
+        show_eth_line_on_legend=False,
+    )
+
+
+def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
+    norman_configs = {
+        "norman_syn_1": (
+            f"{SYSTEM_NAME} (1 core)",
+            Path("norman_maglev_throughput_1000_1048576.csv"),
+        ),
+        "norman_syn_2": (
+            f"{SYSTEM_NAME} (2 cores)",
+            Path("norman_maglev_throughput_1000_1048576.csv"),
+        ),
+        "norman_syn_4": (
+            f"{SYSTEM_NAME} (4 cores)",
+            Path("norman_maglev_throughput_1000_1048576.csv"),
+        ),
+        "norman_syn_8": (
+            f"{SYSTEM_NAME} (8 cores)",
+            Path("norman_maglev_throughput_1000_1048576.csv"),
+        ),
+    }
+    e810_configs = {
+        "e810_syn_1": (
+            "E810 (1 core)",
+            Path("dpdk_e810_maglev_throughput_1000_1048576.csv"),
+        ),
+        "e810_syn_2": (
+            "E810 (2 cores)",
+            Path("dpdk_e810_maglev_throughput_1000_1048576.csv"),
+        ),
+        "e810_syn_4": (
+            "E810 (4 cores)",
+            Path("dpdk_e810_maglev_throughput_1000_1048576.csv"),
+        ),
+        "e810_syn_8": (
+            "E810 (8 cores)",
+            Path("dpdk_e810_maglev_throughput_1000_1048576.csv"),
+        ),
+    }
+
+    data_filter = {
+        "norman_syn_1": {
+            "pkt_size": "64",
+            "queues_per_core": "4",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "1",
+        },
+        "norman_syn_2": {
+            "pkt_size": "64",
+            "queues_per_core": "4",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "2",
+        },
+        "norman_syn_4": {
+            "pkt_size": "64",
+            "queues_per_core": "4",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "4",
+        },
+        "norman_syn_8": {
+            "pkt_size": "64",
+            "queues_per_core": "4",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "8",
+        },
+        "e810_syn_1": {
+            "pkt_size": "64",
+            "queues_per_core": "1",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "1",
+        },
+        "e810_syn_2": {
+            "pkt_size": "64",
+            "queues_per_core": "1",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "2",
+        },
+        "e810_syn_4": {
+            "pkt_size": "64",
+            "queues_per_core": "1",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "4",
+        },
+        "e810_syn_8": {
+            "pkt_size": "64",
+            "queues_per_core": "1",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "8",
+        },
+    }
+    __generic_plot_rate_vs_ddio_ways(
+        data_dir,
+        dest_dir,
+        norman_configs,
+        data_filter,
+        "maglev_ddio_norman",
+        use_rates=True,
+        use_throughput=False,
+        legend_kwargs=dict(
+            loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
+        ),
+        show_eth_line_on_legend=False,
+    )
+
+    __generic_plot_rate_vs_ddio_ways(
+        data_dir,
+        dest_dir,
+        e810_configs,
+        data_filter,
+        "maglev_ddio_e810",
         use_rates=True,
         use_throughput=False,
         legend_kwargs=dict(

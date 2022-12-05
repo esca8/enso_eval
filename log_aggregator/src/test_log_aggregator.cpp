@@ -168,6 +168,10 @@ void check_time(const std::string regex_filename,
   for (uint32_t i = 0; i < nb_streams; i++) {
     delete[] buffers[i];
   }
+
+  std::ofstream out_file("out.txt", std::ios::out | std::ios::app);
+  out_file << regex_filename << ": " << mean << "+-" << stddev << "ns/MSS"
+           << std::endl;
 }
 
 int main(int argc, char** argv) {

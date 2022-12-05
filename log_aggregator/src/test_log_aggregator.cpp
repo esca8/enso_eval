@@ -138,8 +138,6 @@ void check_time(const std::string regex_filename,
       }
     }
     auto end = std::chrono::steady_clock::now();
-    std::cout << "match count: " << log_aggregator.get_match_count()
-              << std::endl;
 
     auto duration_ns =
         std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin)

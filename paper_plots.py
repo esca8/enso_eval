@@ -1034,6 +1034,7 @@ def plot_throughput_vs_cycles(data_dir: Path, dest_dir: Path) -> None:
             )
 
         ax.set_ylim(0, 105)
+        ax.set_yticks([0, 20, 40, 60, 80, 100])
 
         ax.set_xlabel("Number of cycles")
         ax.set_ylabel("Throughput (Gbps)")

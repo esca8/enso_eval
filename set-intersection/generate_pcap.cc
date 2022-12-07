@@ -86,6 +86,11 @@ uint32_t get_word_id(const uint32_t word_cnt,
     return word_cnt;
 }
 
+constexpr static uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
+  return (((uint32_t)a) << 24) | (((uint32_t)b) << 16) | (((uint32_t)c) << 8) |
+         ((uint32_t)d);
+}
+
 int main(int argc, char const* argv[]) {
     if (argc != 3) {
         std::cerr << "Usage: " << argv[0] << " NUM_PACKETS OUTPUT_PCAP" << std::endl;
@@ -143,10 +148,16 @@ int main(int argc, char const* argv[]) {
     struct pcap_pkthdr pkt_hdr;
     pkt_hdr.ts = ts;
 
+    uint32_t src_ip = ip(192, 168, 0, 0);
+    uint32_t dst_ip = ip(192, 168, 0, 0);
+
     std::cout << "Generating pcap " << output_pcap << " with "
               << num_packets << " packets." << std::endl;
 
     for (size_t packet_idx = 0; packet_idx < num_packets; packet_idx++) {
+        l3_hdr->daddr = htonl(dst_ip + (uint32_t) packet_idx);
+        l3_hdr->saddr = htonl(src_ip + (uint32_t) packet_idx);
+
         uint16_t query_word_cnt = 2 + (rand() % 3); // Choose 2-4 words
 
         struct ua_uint64_t *buf = (struct ua_uint64_t *) (l4_hdr + 1);
@@ -164,8 +175,8 @@ int main(int argc, char const* argv[]) {
         uint16_t l3_len = sizeof(struct iphdr) + l4_len;
         l3_hdr->tot_len = htons(l3_len);
 
-        pkt_hdr.len = sizeof(struct ether_header) + l3_len;
-        pkt_hdr.caplen = pkt_hdr.len;
+        pkt_hdr.len = sizeof(struct ether_header) + l3_len + 4;
+        pkt_hdr.caplen = pkt_hdr.len + 4;
 
         ++(ts.tv_usec);
         pcap_dump((u_char*) pdumper, &pkt_hdr, pkt);

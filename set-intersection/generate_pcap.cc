@@ -51,7 +51,6 @@
 #include "word_to_docids.h"
 
 constexpr uint32_t kMaxPktSize = 1518;
-constexpr uint32_t kMaxNumPkts = 10000000;
 constexpr char kDstMac[] = "b4:96:91:a4:02:e9";
 constexpr char kSrcMac[] = "bb:bb:bb:bb:bb:bb";
 
@@ -88,8 +87,8 @@ uint32_t get_word_id(const uint32_t word_cnt,
 }
 
 int main(int argc, char const* argv[]) {
-    if (argc != 2) {
-        std::cerr << "Usage: " << argv[0] << " OUTPUT_PCAP" << std::endl;
+    if (argc != 3) {
+        std::cerr << "Usage: " << argv[0] << " NUM_PACKETS OUTPUT_PCAP" << std::endl;
         exit(1);
     }
     // Load words
@@ -109,7 +108,8 @@ int main(int argc, char const* argv[]) {
     std::mt19937 gen(rd());
     std::uniform_real_distribution<> dis(0, 1);
 
-    const std::string output_pcap = argv[1];
+    const uint32_t num_packets = strtoul(argv[1], NULL, 10);
+    const std::string output_pcap = argv[2];
     struct ether_addr dst_mac = *ether_aton(kDstMac);
     struct ether_addr src_mac = *ether_aton(kSrcMac);
 
@@ -143,7 +143,10 @@ int main(int argc, char const* argv[]) {
     struct pcap_pkthdr pkt_hdr;
     pkt_hdr.ts = ts;
 
-    for (size_t packet_idx = 0; packet_idx < kMaxNumPkts; packet_idx++) {
+    std::cout << "Generating pcap " << output_pcap << " with "
+              << num_packets << " packets." << std::endl;
+
+    for (size_t packet_idx = 0; packet_idx < num_packets; packet_idx++) {
         uint16_t query_word_cnt = 2 + (rand() % 3); // Choose 2-4 words
 
         struct ua_uint64_t *buf = (struct ua_uint64_t *) (l4_hdr + 1);

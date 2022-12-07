@@ -51,8 +51,7 @@ static void print_usage(const char* program_name) {
       " [--q-per-core]\n\n"
 
       "  --help: Show this help and exit\n"
-      "  --q-per-core: Number of queues per core\n"
-      "  --nb-backends: Number of backend servers\n",
+      "  --q-per-core: Number of queues per core\n",
       program_name);
 }
 

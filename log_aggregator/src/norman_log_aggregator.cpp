@@ -113,6 +113,22 @@ int main(int argc, char** argv) {
             exit(2);
           }
 
+          struct sockaddr_in addr;
+          memset(&addr, 0, sizeof(addr));
+
+          uint32_t ip_address = ntohl(inet_addr("192.168.0.0"));
+          ip_address += addr_offset + i;
+
+          addr.sin_family = AF_INET;
+          addr.sin_addr.s_addr = htonl(ip_address);
+          addr.sin_port = htons(80);
+
+          if (norman::bind(socket_fd, (struct sockaddr*)&addr, sizeof(addr))) {
+            std::cerr << "Problem binding socket (" << errno
+                      << "): " << strerror(errno) << std::endl;
+            exit(3);
+          }
+
           std::cout << "Done creating queue " << i << std::endl;
         }
 
@@ -141,7 +157,6 @@ int main(int argc, char** argv) {
 
           if (likely(recv_len > 0)) {
             nb_matches += log_aggregator.lookup(buf, recv_len, socket_fd);
-            // log_aggregator.lookup(buf, recv_len, 0);
 
             ++nb_batches;
             recv_bytes += recv_len;

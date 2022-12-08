@@ -128,7 +128,10 @@ class Maglev {
     // XOR dst address and protocol in place to avoid having to copy 16 bytes.
     l3->dst_addr ^= (uint32_t)l3->next_proto_id;
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Waddress-of-packed-member"
     const uint32_t hash = rte_jhash_32b((uint32_t*)&(l3->src_addr), 3, 0);
+#pragma GCC diagnostic pop
 
     // Restore dst address.
     l3->dst_addr ^= (uint32_t)l3->next_proto_id;

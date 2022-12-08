@@ -3,6 +3,7 @@
 import configparser
 
 from pathlib import Path
+from typing import Optional
 
 import click
 
@@ -95,7 +96,7 @@ def extract_fail2ban_regex_from_file(config_file: Path) -> list[str]:
 
     for k, v in config.items("Definition", raw=True):
         replacement_tags[f"<{k}>"] = v
-        replacement_tags[f"%({k})"] = v
+        replacement_tags[f"%({k})s"] = v
 
     unparsed_regular_expressions = definition["failregex"].splitlines()
 
@@ -110,14 +111,22 @@ def extract_fail2ban_regex_from_file(config_file: Path) -> list[str]:
         if line.endswith("$"):
             line = line[:-1]
 
+        if line == "":
+            continue
+
         regular_expressions.append(line)
 
     return regular_expressions
 
 
-def extract_fail2ban_regex_from_dir(config_dir: Path) -> list[str]:
+def extract_fail2ban_regex_from_dir(
+    config_dir: Path, match_pattern: Optional[str]
+) -> list[str]:
+    if match_pattern is None:
+        match_pattern = "*"
+
     if config_dir.is_dir():
-        files = config_dir.glob("*apache*.conf")
+        files = config_dir.glob(f"{match_pattern}.conf")
     else:
         files = [config_dir]
 
@@ -139,11 +148,14 @@ def extract_fail2ban_regex_from_dir(config_dir: Path) -> list[str]:
     ),
 )
 @click.argument("save_file", type=click.Path(path_type=Path))
-def main(config_dir: Path, save_file: Path) -> None:
-    regular_expressions = extract_fail2ban_regex_from_dir(config_dir)
+@click.option("--match-pattern", type=str, default=None)
+def main(
+    config_dir: Path, save_file: Path, match_pattern: Optional[str]
+) -> None:
+    expressions = extract_fail2ban_regex_from_dir(config_dir, match_pattern)
     with open(save_file, "w") as f:
-        for i, regex in enumerate(regular_expressions):
-            f.write(f"{i}:/{regex}/\n")
+        for i, re in enumerate(expressions):
+            f.write(f"{i}:/{re}/\n")
 
 
 if __name__ == "__main__":

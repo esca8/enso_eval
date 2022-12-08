@@ -145,11 +145,13 @@ def bar_subplot(
 
     # for d in data:
     for d, color, hatch in zip(data, cycle(palette), cycle(hatch_list)):
+        yerr = d.get("errors")
+
         ax.bar(
             x + offset,
             d["medians"],
             bar_width,
-            yerr=d["errors"],
+            yerr=yerr,
             label=d["label"],
             fill=False,
             hatch=hatch,
@@ -1935,6 +1937,56 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
     plt.savefig(dest_dir / f"{fig_name}.png")
 
 
+def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
+    file_name = "log_monitor.csv"
+
+    targets = []
+    e810_throughput = []
+    norman_throughput = []
+
+    with open(data_dir / file_name, newline="") as f:
+        rd = csv.DictReader(f)
+        for row in rd:
+            target = row["target"]
+            targets.append(f"\\texttt{{{target}}}")
+            e810_throughput.append(float(row["e810"]))
+            norman_throughput.append(float(row["norman"]))
+
+    data = [
+        {
+            "label": SYSTEM_NAME,
+            "medians": norman_throughput,
+        },
+        {
+            "label": "E810",
+            "medians": e810_throughput,
+        },
+    ]
+
+    fig_name = "log_monitor"
+
+    def set_ticks(_, ax):
+        for tick in ax.get_xticklabels():
+            tick.set_rotation(45)
+            tick.set_rotation_mode("anchor")
+            tick.set_ha("right")
+            # tick.set_fontsize(doc.tiny)
+            ax.set_yticks([0, 25, 50, 75, 100])
+
+    set_figsize = [width, height * 0.9]
+
+    bar_plot(
+        "Target application log",
+        "Throughput (Gbps)",
+        targets,
+        data,
+        fig_name,
+        dest_dir,
+        set_figsize=set_figsize,
+        on_end=set_ticks,
+    )
+
+
 @click.command()
 @click.argument("data_dir")
 @click.argument("plot_dir")
@@ -1961,6 +2013,7 @@ def main(data_dir, plot_dir, pick):
             plot_latency_cdf,
             plot_mica_throughput,
             plot_mica_latency,
+            plot_log_monitor,
         ]
     else:
         function_name = f"plot_{pick}"

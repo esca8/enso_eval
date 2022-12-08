@@ -1200,10 +1200,12 @@ def norman_experiments(
             precision=100_000_000,
         ),
         # ThroughputExperiment(
-        #     'Norman throughput vs. cycles',
+        #     "Norman throughput vs. cycles",
         #     iterations=iterations,
-        #     save_name=data_dir / Path(f'norman{lat_prefix}_throughput.csv'),
-        #     dut=NormanEchoDut(dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file),
+        #     save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
+        #     dut=NormanEchoDut(
+        #         dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+        #     ),
         #     pktgen=pktgen,
         #     pkt_sizes=[64, 1518],
         #     nb_cores=[1],
@@ -1211,7 +1213,7 @@ def norman_experiments(
         #     cpu_clocks=[max_clock],
         #     nb_cycles=nb_cycles,
         #     ddio_ways=[DEFAULT_NB_DDIO_WAYS],
-        #     precision=100_000_000
+        #     precision=100_000_000,
         # ),
         ThroughputExperiment(
             "Norman throughput vs. pkt queues",

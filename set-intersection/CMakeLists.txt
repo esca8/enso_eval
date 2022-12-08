@@ -39,6 +39,11 @@ add_executable(dpdk_intersect
     intersection.cc
 )
 
+add_executable(test
+    test.cc
+    intersection.cc
+)
+
 # Link libraries
 target_link_libraries(generate_pcap ${PCAP_LIBRARY})
 target_link_libraries(dpdk_intersect ${dpdk_LIBRARIES})

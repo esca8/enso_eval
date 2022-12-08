@@ -1,85 +1,97 @@
+#include <random>
 #include <stdio.h>
 #include <stdlib.h>
 #include <inttypes.h>
+#include <iostream>
 
 #include "intersection.h"
-
-#define MAX_QUERY_WORDS 8
-#define MAX_INSERSECTION_DOCS 512
-
-
-#if 0
-uint32_t *word_to_docids[3];
-uint32_t word_to_docids_bin[] = {3, // number of word records
-    2, // number of doc_ids
-    1, // doc_id 1
-    2, // doc_id 2
-    3, 1, 3, 4,
-    3, 1, 4, 5};
-#else
 #include "word_to_docids.h"
-#endif
 
-unsigned word_cnt;
+double *generate_cdf(const uint32_t word_cnt,
+                     uint32_t *const *word_to_docids) {
+  double *cdf = new double[word_cnt]; // Retval
 
-uint32_t intersection_tmp[2][1 + MAX_INSERSECTION_DOCS];
-
-uint32_t *search_words(uint32_t *query_word_ids, uint32_t query_word_cnt) {
-  uint32_t *intersection_res, *intermediate_res;
-  uint32_t word_id_ofst = query_word_ids[0]-1;
-  intersection_res = word_to_docids[word_id_ofst];
-
-  for (unsigned intersection_opr_cnt = 1; intersection_opr_cnt < query_word_cnt; intersection_opr_cnt++) {
-    word_id_ofst = query_word_ids[intersection_opr_cnt]-1;
-    intermediate_res = intersection_tmp[intersection_opr_cnt % 2];
-
-    compute_intersection(intersection_res, word_to_docids[word_id_ofst], intermediate_res);
-    intersection_res = intermediate_res;
-
-    if (intersection_res[0] == 0) // stop if the intersection is empty
-      break;
+  uint32_t total_count = 0;
+  double cumulative_frequency = 0;
+  for (size_t idx = 0; idx < word_cnt; idx++) {
+    total_count += word_to_docids[idx][0];
   }
+  std::cout << "Total count is: " << total_count << std::endl;
+  for (size_t idx = 0; idx < word_cnt; idx++) {
+    cumulative_frequency += (
+        (double) word_to_docids[idx][0]) / total_count;
 
-  return intersection_res;
+    cdf[idx] = cumulative_frequency;
+  }
+  cdf[word_cnt - 1] = 1.0;
+  return cdf;
+}
+
+uint32_t get_word_id(const uint32_t word_cnt,
+                     const double *cdf,
+                     const double rand) {
+  for (uint32_t id = 0; id < word_cnt; id++) {
+    if (rand < cdf[id]) { return id + 1; }
+  }
+  return word_cnt;
 }
 
 int main(int argc, char **argv) {
-  uint64_t query_word_cnt = 2;
-  uint32_t query_word_ids[MAX_QUERY_WORDS];
-
-  query_word_ids[0] = 1;
-  query_word_ids[1] = 2;
-
-  if (argc > 1) {
-    query_word_cnt = argc - 1;
-    for (int i = 0; i < argc-1 && i < MAX_QUERY_WORDS; i++)
-      query_word_ids[i] = (unsigned)atoi(argv[1+i]);
+  if (argc != 2) {
+    std::cerr << "Usage: " << argv[0] << " NUM_CASES" << std::endl;
+    exit(1);
   }
+  // Load words
+  uint32_t **word_to_docids = (uint32_t **) malloc(
+      word_to_docids_bin[0] * sizeof(uint32_t*));
 
-  printf("query_word_ids (%d): ", query_word_cnt);
-  for (unsigned i = 0; i < query_word_cnt; i++) printf("%d ", query_word_ids[i]);
-  printf("\n");
-
+  uint32_t word_cnt;
   load_docs(&word_cnt, word_to_docids, word_to_docids_bin);
-  printf("Loaded %d words.\n", word_cnt);
+  printf("Loaded %d words\n", word_cnt); // Debug: word count
 
-  uint32_t *intersection_res = search_words(query_word_ids, query_word_cnt);
+  // Generate cdf
+  double *cdf = generate_cdf(word_cnt, word_to_docids);
 
-  printf("result (%u): ", intersection_res[0]);
-  for (unsigned i = 0; i < intersection_res[0]; i++) {
-    printf("%ld ", intersection_res[i+1]);
+  // Randomness
+  srand(time(NULL));
+  std::random_device rd;
+  std::mt19937 gen(rd());
+  std::uniform_real_distribution<> dis(0, 1);
+
+  // Scratch buffers and intermediate state
+  uint32_t query_word_ids[MAX_QUERY_WORDS];
+  uint32_t *intersection_tmp[2];
+  for (int i = 0; i < 2; i++) {
+    intersection_tmp[i] = ((uint32_t*) malloc(
+        (1 + MAX_INSERSECTION_DOCS) * sizeof(uint32_t)));
   }
-  printf("\n");
 
-  query_word_cnt = 2;
-  for (int i = 0; i < word_cnt-query_word_cnt; i++) {
-    for (int j = 0; j < query_word_cnt; j++)
-      query_word_ids[j] = 1 + i + j;
-    intersection_res = search_words(query_word_ids, query_word_cnt);
-    if (intersection_res[0] > 200)
-      printf("intersection too big (%u): %u %u\n", intersection_res[0], query_word_ids[0], query_word_ids[1]);
+  uint32_t num_cases = strtoul(argv[1], NULL, 10);
+  for (size_t packet_idx = 0; packet_idx < num_cases; packet_idx++) {
+    uint16_t query_word_cnt = 2 + (rand() % 3); // Choose 2-4 words
+
+    for (uint16_t query_idx = 0; query_idx < query_word_cnt; query_idx++) {
+      uint32_t word_id = get_word_id(word_cnt, cdf, dis(gen));
+      query_word_ids[query_idx] = (uint64_t) word_id;
+    }
+    uint32_t *result = search_words(query_word_ids, query_word_cnt,
+                                    word_to_docids, intersection_tmp);
+
+    // Debug
+    if (0) {
+      std::cout << "Query count: " << query_word_cnt << " [";
+      for (uint16_t idx = 0; idx < query_word_cnt; idx++) {
+        std::cout << query_word_ids[idx] << ", ";
+      }
+      std::cout << "]" << std::endl;
+
+      std::cout << "Intersection size: " << result[0] << " [";
+      for (uint16_t idx = 0; idx < result[0]; idx++) {
+        std::cout << result[1 + idx] << ", ";
+      }
+      std::cout << "]" << std::endl << std::endl;
+    }
   }
-
 
   return 0;
 }

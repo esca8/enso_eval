@@ -44,6 +44,13 @@ add_executable(test
     intersection.cc
 )
 
+add_executable(norman_intersect
+    norman_intersect.cc
+    intersection.cc
+    norman_userlib.cc
+)
+
 # Link libraries
 target_link_libraries(generate_pcap ${PCAP_LIBRARY})
 target_link_libraries(dpdk_intersect ${dpdk_LIBRARIES})
+target_link_libraries(norman_intersect pthread "norman" ${dpdk_LIBRARIES})

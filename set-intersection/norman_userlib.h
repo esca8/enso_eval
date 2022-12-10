@@ -68,7 +68,7 @@ public:
      * Returns the physical address corresponding to the
      * current alloc offset.
      */
-    inline uint64_t get_alloc_paddr() const;
+    uint64_t get_alloc_paddr() const;
 };
 
 /**

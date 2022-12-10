@@ -100,15 +100,17 @@ uint64_t RingBufferMemoryAllocator::get_alloc_paddr() const {
 /**
  * TXPacketQueueManager implementation.
  */
-void TXPacketQueueManager::initialize(
+void TXPacketQueueManager::initialize(const uint8_t idx,
     const int pd_ring_fd, const uint64_t pd_ring_size) {
-    pd_allocator_.initialize(pd_ring_fd, pd_ring_size);
+    pd_allocators_[idx].initialize(pd_ring_fd, pd_ring_size);
 }
 
-void* TXPacketQueueManager::allocate(const uint64_t size) {
-    return pd_allocator_.allocate(size);
+void* TXPacketQueueManager::allocate(const uint8_t idx,
+                                     const uint64_t size) {
+    return pd_allocators_[idx].allocate(size);
 }
 
-void TXPacketQueueManager::deallocate(const uint64_t num_bytes) {
-    pd_allocator_.deallocate(num_bytes);
+void TXPacketQueueManager::deallocate(const uint8_t idx,
+                                      const uint64_t num_bytes) {
+    pd_allocators_[idx].deallocate(num_bytes);
 }

@@ -76,7 +76,7 @@ static int get_hugepage_fd(const std::string path, size_t size) {
 }
 
 typedef struct {
-  int socket_fd;
+  int alloc_idx;
   size_t length;
 } tx_pending_request_t;
 
@@ -195,13 +195,17 @@ int main(int argc, char** argv) {
     printf("CPU %u: Loaded %d words\n", cpu_id, (unsigned int) word_cnt);
 
     // TX managers
+    uint8_t tx_alloc_rr_idx = 0;
     TXPacketQueueManager tx_manager{};
-    const std::string txpd_hp_path = ("/mnt/huge/set-intersect:" +
+    const size_t txpd_size = kHugePageSize; // TX ringbuffer size
+    const std::string txpd_hp_prefix = ("/mnt/huge/set-intersect:" +
       std::to_string(sched_getcpu()) + "_txpd");
 
-    const size_t txpd_size = kHugePageSize; // TX ringbuffer size
-    int txpd_fd = get_hugepage_fd(txpd_hp_path, txpd_size);
-    tx_manager.initialize(txpd_fd, kHugePageSize);
+    for (uint8_t i = 0; i < TXPacketQueueManager::kNumAllocators; i++) {
+      auto txpd_hp_path = txpd_hp_prefix + std::to_string(i);
+      int txpd_fd = get_hugepage_fd(txpd_hp_path, txpd_size);
+      tx_manager.initialize(i, txpd_fd, kHugePageSize);
+    }
 
     const uint16_t common_header_len = (
       sizeof(struct rte_ether_hdr) + sizeof(rte_ipv4_hdr) + sizeof(rte_udp_hdr));
@@ -223,7 +227,9 @@ int main(int argc, char** argv) {
         uint8_t* pkt = buf;
         int send_len = 0;
 
-        uint64_t phys_addr = tx_manager.get_allocator().get_alloc_paddr();
+        uint64_t phys_addr = tx_manager.get_allocator(
+          tx_alloc_rr_idx).get_alloc_paddr();
+
         while (processed_bytes < recv_len) {
           uint16_t pkt_len = norman::get_pkt_len(pkt);
           uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
@@ -242,7 +248,9 @@ int main(int argc, char** argv) {
           const uint16_t response_aligned_len = ((response_len - 1) / 64 + 1) * 64;
 
           // Construct the response
-          uint8_t *response = (uint8_t *) tx_manager.allocate(response_aligned_len);
+          uint8_t *response = (uint8_t *) tx_manager.allocate(
+            tx_alloc_rr_idx, response_aligned_len);
+          assert(likely(response != NULL)); // Sanity check
 
           rte_mov64(response, pkt); // First, copy over the original header
           struct rte_ether_hdr *l2_hdr = (struct rte_ether_hdr *) response;
@@ -285,15 +293,19 @@ int main(int argc, char** argv) {
         // Save transmission request so that we can free the buffer once
         // it's complete.
         tx_pending_requests[tx_pr_tail].length = send_len;
-        tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
+        tx_pending_requests[tx_pr_tail].alloc_idx = tx_alloc_rr_idx;
         tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+
+        tx_alloc_rr_idx = ((tx_alloc_rr_idx + 1) %
+                           TXPacketQueueManager::kNumAllocators);
       }
 
       uint32_t nb_tx_completions = norman::get_completions(0);
 
       // Free data that was already sent.
       for (uint32_t i = 0; i < nb_tx_completions; ++i) {
-        tx_manager.deallocate(tx_pending_requests[tx_pr_head].length);
+        tx_manager.deallocate(tx_pending_requests[tx_pr_head].alloc_idx,
+                              tx_pending_requests[tx_pr_head].length);
         tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
       }
     }

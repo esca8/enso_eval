@@ -75,8 +75,11 @@ public:
  * Helper class to manage a socket's TX queue.
  */
 class TXPacketQueueManager final {
+public:
+    static constexpr uint8_t kNumAllocators = 16;
+
 private:
-    RingBufferMemoryAllocator pd_allocator_{};
+    RingBufferMemoryAllocator pd_allocators_[kNumAllocators]{};
 
 public:
     DEFAULT_CTOR_AND_DTOR(TXPacketQueueManager);
@@ -84,23 +87,24 @@ public:
 
     // Accessors
     inline const RingBufferMemoryAllocator&
-    get_allocator() { return pd_allocator_; }
+    get_allocator(const uint8_t idx) { return pd_allocators_[idx]; }
 
     /**
      * Initialize the TX packet queue.
      */
-    void initialize(const int pd_ring_fd,
+    void initialize(const uint8_t idx,
+                    const int pd_ring_fd,
                     const uint64_t pd_ring_size);
 
     /**
      * Returns a memory region with the given size.
      */
-    void* allocate(const uint64_t size);
+    void* allocate(const uint8_t idx, const uint64_t size);
 
     /**
      * Updates the packet queue state on TX events.
      */
-    void deallocate(const uint64_t num_bytes);
+    void deallocate(const uint8_t idx, const uint64_t num_bytes);
 };
 
 #endif // NORMAN_USERLIB_H

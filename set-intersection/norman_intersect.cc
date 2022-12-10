@@ -126,14 +126,6 @@ int main(int argc, char** argv) {
   uint64_t nb_batches = 0;
   uint64_t nb_pkts = 0;
 
-  int ret = rte_eal_init(argc, argv);
-  if (ret < 0) {
-    rte_exit(EXIT_FAILURE, "Error with EAL initialization\n");
-  }
-
-  argc -= ret;
-  argv += ret;
-
   if (argc != 3) {
     std::cerr << "Usage: " << argv[0] << " core nb_queues"
               << std::endl;

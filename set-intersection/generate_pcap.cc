@@ -170,7 +170,7 @@ int main(int argc, char const* argv[]) {
         l3_hdr->tot_len = htons(l3_len);
 
         pkt_hdr.len = sizeof(struct ether_header) + l3_len + 4;
-        pkt_hdr.caplen = pkt_hdr.len + 4;
+        pkt_hdr.caplen = pkt_hdr.len;
 
         ++(ts.tv_usec);
         pcap_dump((u_char*) pdumper, &pkt_hdr, pkt);

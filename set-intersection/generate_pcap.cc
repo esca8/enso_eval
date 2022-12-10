@@ -169,8 +169,14 @@ int main(int argc, char const* argv[]) {
         uint16_t l3_len = sizeof(struct iphdr) + l4_len;
         l3_hdr->tot_len = htons(l3_len);
 
-        pkt_hdr.len = sizeof(struct ether_header) + l3_len + 4;
-        pkt_hdr.caplen = pkt_hdr.len;
+        uint16_t l2_len = sizeof(struct ether_header) + l3_len + 4;
+        uint16_t aligned_l2_len = std::max(l2_len, (uint16_t) 64);
+        pkt_hdr.len = aligned_l2_len;
+        pkt_hdr.caplen = aligned_l2_len;
+
+        // Recompute and set L3 length based on ethernet size
+        l3_len = aligned_l2_len - sizeof(struct ether_header) - 4;
+        l3_hdr->tot_len = htons(l3_len);
 
         ++(ts.tv_usec);
         pcap_dump((u_char*) pdumper, &pkt_hdr, pkt);

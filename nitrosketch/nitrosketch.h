@@ -75,7 +75,7 @@ void cm_init(CountMinSketch* cm, uint32_t col_size, double _prob){
     printf("NitroSketch w/ CMS configuration done!\n");
 }
 
-void cm_processing(CountMinSketch* cm, uint32_t key){
+void cm_processing(CountMinSketch* cm, uint64_t key){
 
     uint32_t line_to_update = cm->line_to_update;
     //printf("NitroSketch: CM: %p, Key: %u, Line: %u, CMs1: %p, CM_COL_NO: %d, %d, %d\n",
@@ -84,7 +84,7 @@ void cm_processing(CountMinSketch* cm, uint32_t key){
     //uint32_t hash_out = XXH32(&key, sizeof(key), cm->seed1[line_to_update]);
     //uint32_t col_loc =  hash_out % CM_COL_NO;
 
-    uint32_t col_loc = XXH32(&key, sizeof(key), cm->seed1[line_to_update]) % ((uint32_t)CM_COL_NO);
+    uint32_t col_loc = XXH64(&key, sizeof(key), cm->seed1[line_to_update]) % ((uint32_t)CM_COL_NO);
 
     //printf("col_loc: %u\n", col_loc);
     //printf("NitroSketch: hash_out: %u, col: %u, mod: %u\n", hash_out, col_loc, hash_out % 102400);

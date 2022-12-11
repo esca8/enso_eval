@@ -246,18 +246,23 @@ static int lcore_work(void* arg) {
         struct rte_ether_hdr *eth_hdr = (
           rte_pktmbuf_mtod(mbuf, struct rte_ether_hdr *));
 
-        while(pkt_count >= cm.nextUpdate) {
-          struct rte_ipv4_hdr *ip_hdr = (
-              (struct rte_ipv4_hdr *) (eth_hdr + 1));
+        if (likely(eth_hdr->ether_type ==
+                   rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
 
-          uint32_t flow_key = ip_hdr->src_addr;
+          while(pkt_count >= cm.nextUpdate) {
+            struct rte_ipv4_hdr *ip_hdr = (
+                (struct rte_ipv4_hdr *) (eth_hdr + 1));
+
+            uint64_t flow_key = (ip_hdr->src_addr |
+                                 (((uint64_t) ip_hdr->dst_addr) << 32));
 #ifdef NITRO_CMS
-          cm_processing(&cm, flow_key);
+            cm_processing(&cm, flow_key);
 #endif
 
 #ifdef NITRO_CS
-          cs_processing(&cs, flow_key);
+            cs_processing(&cs, flow_key);
 #endif
+          }
         }
       }
       const uint16_t nb_tx = rte_eth_tx_burst(0, queue, bufs, nb_rx);

@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string>
 #include <x86intrin.h>
 
 #include "constants.h" // Include first

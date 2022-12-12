@@ -264,6 +264,10 @@ static int lcore_work(void* arg) {
 #endif
           }
         }
+        // Swap MAC
+        auto temp_mac_addr = eth_hdr->s_addr;
+        eth_hdr->s_addr = eth_hdr->d_addr;
+        eth_hdr->d_addr = temp_mac_addr;
       }
       const uint16_t nb_tx = rte_eth_tx_burst(0, queue, bufs, nb_rx);
       tx_stats[q_offset] += nb_tx;

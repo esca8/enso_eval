@@ -179,6 +179,11 @@ int main(int argc, char** argv) {
 #endif
             }
           }
+          // Swap MAC
+          auto temp_mac_addr = eth_hdr->s_addr;
+          eth_hdr->s_addr = eth_hdr->d_addr;
+          eth_hdr->d_addr = temp_mac_addr;
+
           processed_bytes += pkt_aligned_len;
           pkt += pkt_aligned_len;
           ++nb_pkts;

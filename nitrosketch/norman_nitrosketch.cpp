@@ -33,6 +33,7 @@
 #include <norman/consts.h>
 #include <norman/helpers.h>
 #include <norman/socket.h>
+#include <fstream>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ether.h>
@@ -216,6 +217,7 @@ int main(int argc, char** argv) {
       }
 #endif
     }
+    print_sketch(&cm, "output_norman_nitrosketch.txt");
 
     // TODO(sadok): it is also common to use the close() syscall to close a
     // UDP socket.

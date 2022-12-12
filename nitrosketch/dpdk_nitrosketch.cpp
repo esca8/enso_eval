@@ -282,6 +282,7 @@ static int lcore_work(void* arg) {
       }
     }
   }
+  print_sketch(&cm, "output_dpdk_nitrosketch.txt");
   nanosleep(&tv, NULL);
 
   uint64_t total_tx = 0;

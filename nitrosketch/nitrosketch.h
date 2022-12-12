@@ -36,6 +36,16 @@ typedef struct CountSketch {
 } CountSketch;
 #endif
 
+void print_sketch(CountMinSketch* cm, std::string filename) {
+    std::ofstream output(filename, std::ios::trunc);
+    for (size_t row = 0; row < CM_ROW_NO; row++) {
+        for (size_t col = 0; col < CM_COL_NO; col++) {
+            output << cm->sketch[row][col] << " ";
+        }
+        output << std::endl;
+    }
+}
+
 // NitroSketch init
 #ifdef NITRO_CMS
 void cm_init(CountMinSketch* cm, uint32_t col_size, double _prob){

@@ -17,7 +17,7 @@ unsigned short randIdx;
 
 #ifdef FASTRAND_GEO
 uint32_t geoArr[1 << 16];
-unsigned short geoIdx;
+unsigned short geoIdx = 0;
 #endif
 
 

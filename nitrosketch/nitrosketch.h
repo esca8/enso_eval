@@ -56,7 +56,7 @@ void cm_init(CountMinSketch* cm, uint32_t col_size, double _prob){
 
     initMinHeap(&(cm->topK), TOPK_SIZE); //init heap
     for (uint32_t i = 0; i < CM_ROW_NO; ++i){
-        cm->sketch[i] = (int32_t *)malloc(col_size * sizeof(int32_t)); //init
+        cm->sketch[i] = (int32_t *)calloc(col_size, sizeof(uint32_t)); //init
     }
 
 #ifdef FASTRAND_UNI

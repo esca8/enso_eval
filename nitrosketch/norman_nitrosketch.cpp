@@ -76,23 +76,21 @@ int main(int argc, char** argv) {
   uint64_t nb_batches = 0;
   uint64_t nb_pkts = 0;
 
-  if (argc != 4) {
-    std::cerr << "Usage: " << argv[0] << " core nb_queues nb_backends"
+  if (argc != 3) {
+    std::cerr << "Usage: " << argv[0] << " core nb_queues"
               << std::endl;
     return 1;
   }
 
   int core_id = atoi(argv[1]);
   int nb_queues = atoi(argv[2]);
-  uint32_t nb_backends = atoi(argv[3]);
 
   uint32_t addr_offset = core_id * nb_queues;
 
   signal(SIGINT, int_handler);
 
   std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
-                                           &nb_batches, &nb_pkts,
-                                           &nb_backends] {
+                                           &nb_batches, &nb_pkts] {
     uint32_t tx_pr_head = 0;
     uint32_t tx_pr_tail = 0;
     tx_pending_request_t* tx_pending_requests =

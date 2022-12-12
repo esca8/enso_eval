@@ -1,6 +1,8 @@
 #ifndef NITROSKETCH_H
 #define NITROSKETCH_H
 
+#include <fstream>
+
 // NitroSketch: DS decl
 #ifdef NITRO_CMS
 // NitroSketch w/ Count-min:

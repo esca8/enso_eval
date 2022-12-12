@@ -33,7 +33,6 @@
 #include <norman/consts.h>
 #include <norman/helpers.h>
 #include <norman/socket.h>
-#include <fstream>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ether.h>

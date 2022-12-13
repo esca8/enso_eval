@@ -75,7 +75,6 @@ void RingBufferMemoryAllocator::initialize(
     close(buffer_fd);
 
     // Initialize the other parameters
-    kMaxBufferSize = buffer_size;
     free_capacity_ = buffer_size;
     buffer_paddr_ = virt_to_phys(buffer_vaddr_);
 }
@@ -91,10 +90,6 @@ void* RingBufferMemoryAllocator::allocate(const uint64_t size) {
 void RingBufferMemoryAllocator::deallocate(const uint64_t size) {
     free_capacity_ += size;
     assert(likely(free_capacity_ <= kMaxBufferSize));
-}
-
-uint64_t RingBufferMemoryAllocator::get_alloc_paddr() const {
-    return buffer_paddr_ + alloc_offset_;
 }
 
 /**

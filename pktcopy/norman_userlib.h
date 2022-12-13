@@ -18,6 +18,8 @@
 // TODO(natre): Don't hardcode these parameters
 static constexpr uint16_t kLogCacheLineSize = 6;
 static constexpr size_t kHugePageSize = (2048 * 1024);
+static constexpr uint64_t kMaxBufferSize = kHugePageSize;
+
 static constexpr uint16_t kCacheLineAlignmentMask = (
     ((0xffff) >> kLogCacheLineSize) << kLogCacheLineSize);
 static constexpr uint16_t kCacheLineSize = (1 << kLogCacheLineSize);
@@ -37,7 +39,6 @@ class RingBufferMemoryAllocator {
 private:
     void* buffer_vaddr_ = nullptr; // Double-mapped virtual addrspace
     uint64_t buffer_paddr_ = 0; // Base paddr of the ringbuffer
-    uint64_t kMaxBufferSize = 0; // Physical ringbuffer size
 
     // Housekeeping
     uint64_t alloc_offset_ = 0; // Allocation offset
@@ -68,7 +69,9 @@ public:
      * Returns the physical address corresponding to the
      * current alloc offset.
      */
-    uint64_t get_alloc_paddr() const;
+    inline uint64_t get_alloc_paddr() const {
+        return buffer_paddr_ + alloc_offset_;
+    }
 };
 
 /**

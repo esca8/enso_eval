@@ -266,6 +266,8 @@ def bar_plot(
         width_scale,
     )
 
+    print("on end", on_end)
+
     if set_figsize is None:
         set_figsize = figsize
 
@@ -303,6 +305,7 @@ def __generic_plot_rate_vs_cores(
     use_throughput=True,
     set_figsize=None,
     show_eth_line_on_legend=True,
+    **kwargs,
 ) -> None:
     nb_cores_list = [1, 2, 4, 8]
     data = []
@@ -366,17 +369,34 @@ def __generic_plot_rate_vs_cores(
 
     if use_rates and use_throughput:
         y_label = "Packet rate (Mpps)"
-        kwargs = {
-            "sec_y_scal_factor": sec_y_scal_factor,
-            "sec_y_label": "Throughput (Gbps)",
-            "on_end": add_eth_line,
-        }
+
+        if "on_end" in kwargs:
+
+            def on_end(fig, ax):
+                kwargs["on_end"](fig, ax)
+                add_eth_line(fig, ax)
+
+        else:
+            on_end = add_eth_line
+
+        kwargs.update(
+            {
+                "sec_y_scal_factor": sec_y_scal_factor,
+                "sec_y_label": "Throughput (Gbps)",
+                "on_end": on_end,
+            }
+        )
     elif use_throughput:
         y_label = "Throughput (Gbps)"
-        kwargs = {}
     elif use_rates:
         y_label = "Packet rate (Mpps)"
-        kwargs = {"on_end": add_eth_line}
+
+        if "on_end" in kwargs:
+            on_end = kwargs["on_end"]
+        else:
+            on_end = add_eth_line
+
+        kwargs.update({"on_end": on_end})
     else:
         raise RuntimeError("Must choose throughput or rate")
 
@@ -503,17 +523,25 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
             "nb_cycles": "0",
         },
     }
+
+    set_fig_size = [width_third, height_third * 0.8]
+
+    def set_ticks(_, ax):
+        ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
+        ax.set_yticks([0, 50, 100, 150])
+
     __generic_plot_rate_vs_cores(
         data_dir,
         dest_dir,
         configs,
         data_filter,
         "rate_vs_cores",
-        set_figsize=figsize_third,
+        set_figsize=set_fig_size,
         legend_kwargs={"loc": "lower right", "ncol": 3},
         use_rates=True,
         use_throughput=False,
         show_eth_line_on_legend=False,
+        on_end=set_ticks,
     )
 
 
@@ -649,16 +677,24 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
         ax.annotate(
             title,
-            xy=(0.02, 0.85),
+            xy=(0.02, 0.8),
             xycoords="axes fraction",
             horizontalalignment="left",
             verticalalignment="bottom",
         )
 
-        ax.set_ylim(0, 120)
+        ax.set_ylim(0, 130)
         ax.set_yticks([0, 25, 50, 75, 100])
 
-    fig.set_size_inches(*figsize_full)
+        for tick in ax.get_xticklabels():
+            tick.set_rotation(45)
+            tick.set_rotation_mode("anchor")
+            tick.set_ha("right")
+        ax.set_yticks([0, 25, 50, 75, 100])
+
+    set_figsize = [width_full * 0.65, height_third * 0.8]
+
+    fig.set_size_inches(*set_figsize)
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(
@@ -726,6 +762,13 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
             # "ddio_ways": "2",
         },
     }
+
+    set_figsize = [width_third, height_third]
+
+    def set_ticks(_, ax):
+        ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
+        ax.set_yticks([0, 50, 100, 150])
+
     __generic_plot_rate_vs_cores(
         data_dir,
         dest_dir,
@@ -738,6 +781,8 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
             loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
         ),
         show_eth_line_on_legend=False,
+        set_figsize=set_figsize,
+        on_end=set_ticks,
     )
 
 
@@ -1529,8 +1574,8 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
         }
         data.append(config_summary)
 
-        print("dma rd:", dma_rd_medians)
-        print("dma wr:", dma_wr_medians)
+        print(name, "dma rd:", dma_rd_medians)
+        print(name, "dma wr:", dma_wr_medians)
 
         config_summary = {
             "medians": dma_wr_medians,
@@ -1544,18 +1589,32 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
     fig_name = "pcie_bw"
     fig, ax = plt.subplots()
 
+    markers = ["k^-", "kx-"]
+
+    for mark, (label, tpt_by_cores) in zip(markers, goodput_by_cores.items()):
+        y = [tpt_by_cores[c] for c in nb_cores_list]
+        print(label, y)
+        ax.plot(
+            [str(c) for c in nb_cores_list],
+            y,
+            mark,
+            markersize=5,
+            linewidth=0.8,
+            markerfacecolor="None",
+            markeredgewidth=0.8,
+            label=pcie_bw_names[label],
+        )
+
     bar_subplot(
         ax, "Number of cores", "PCIe bandwidth (Gbps)", xtick_labels, data
     )
 
-    for label, tpt_by_cores in goodput_by_cores.items():
-        y = [tpt_by_cores[c] for c in nb_cores_list]
-        print(label, y)
-        ax.plot([str(c) for c in nb_cores_list], y, label=pcie_bw_names[label])
-
     ax.legend(loc="lower right", ncol=3)
+    # ax.legend(loc="upper left", ncol=2)
 
-    fig.set_size_inches(*figsize)
+    set_fig_size = [width, height * 0.9]
+
+    fig.set_size_inches(*set_fig_size)
     fig.tight_layout(pad=0.1)
 
     plt.savefig(dest_dir / f"{fig_name}.pdf")
@@ -1590,7 +1649,7 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
     }
 
     fig, ax = plt.subplots()
-    fig.set_size_inches(width, height * 0.8)
+    fig.set_size_inches(width * 0.8, height * 0.6)
 
     _generic_subplot_rtt_vs_load(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
@@ -1645,7 +1704,7 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
     }
 
     fig, ax = plt.subplots()
-    fig.set_size_inches(width, height * 0.8)
+    fig.set_size_inches(width * 0.9, height * 0.7)
 
     _generic_subplot_rtt_vs_load(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
@@ -1751,7 +1810,11 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
         }
         data.append(config_summary)
 
-    my_figsize = [width, height * 0.8]
+    my_figsize = [width_third, height_third * 0.8]
+
+    def set_ticks(_, ax):
+        ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
+        ax.set_yticks([0, 50, 100, 150])
 
     xtick_labels = nb_queues_list
     bar_plot(
@@ -1764,6 +1827,7 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
         set_figsize=my_figsize,
         legend_kwargs={"loc": "lower right", "ncol": 2},
         width_scale=0.8,
+        on_end=set_ticks,
     )
 
 
@@ -1900,20 +1964,15 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
 
     fig, ax = plt.subplots()
     fig.set_size_inches(*figsize_third)
-
-    ax.errorbar(
+    ax.plot(
         norman_tpt,
         norman_rtts,
-        yerr=norman_errors,
-        elinewidth=linewidth,
         label=SYSTEM_NAME,
     )
 
-    ax.errorbar(
+    ax.plot(
         dpdk_tpt,
         dpdk_rtts,
-        yerr=dpdk_errors,
-        elinewidth=linewidth,
         label="E810",
     )
 
@@ -1973,7 +2032,8 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
             # tick.set_fontsize(doc.tiny)
             ax.set_yticks([0, 25, 50, 75, 100])
 
-    set_figsize = [width, height * 0.9]
+    # set_figsize = [width, height * 0.9]
+    set_figsize = figsize_third
 
     bar_plot(
         "Target application log",
@@ -1985,6 +2045,100 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
         set_figsize=set_figsize,
         on_end=set_ticks,
     )
+
+
+def plot_motivation_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
+    fig, ax = plt.subplots()
+
+    e810_2_cores_goodput_gbps = 51.389896512315275
+    e810_2_cores_pcie_rd_bw = 84.15157618
+    e810_2_cores_pcie_wr_bw = 74.46466083199999
+
+    labels = ["RD", "WR"]
+
+    goodput = [e810_2_cores_goodput_gbps, e810_2_cores_goodput_gbps]
+    metadata = [
+        e810_2_cores_pcie_rd_bw - e810_2_cores_goodput_gbps,
+        e810_2_cores_pcie_wr_bw - e810_2_cores_goodput_gbps,
+    ]
+
+    ax.bar(
+        labels,
+        goodput,
+        label="Goodput",
+        fill=False,
+        hatch=hatch_list[0],
+        edgecolor=palette[0],
+    )
+    ax.bar(
+        labels,
+        metadata,
+        bottom=goodput,
+        label="Metadata",
+        fill=False,
+        hatch=hatch_list[1],
+        edgecolor=palette[1],
+    )
+
+    ax.axhline(y=85, color="r", linestyle="--", lw=0.5, label="PCIe limit")
+
+    ax.set_ylabel("PCIe BW (Gbps)")
+
+    ax.set_yticks([0, 20, 40, 60, 80])
+
+    ax.tick_params(axis="both", length=0)
+    ax.grid(visible=False, axis="x")
+
+    set_figsize = [width * 0.49, height * 0.55]
+
+    ax.legend(loc="lower left", bbox_to_anchor=(1, 0, 1, 1))
+
+    fig.set_size_inches(*set_figsize)
+    # fig.tight_layout(pad=0.1, rect=(0.3, 0, 0.7, 1))
+    fig.tight_layout(pad=0.1)
+
+    fig_name = "motivation_pcie_bw"
+
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
+    plt.savefig(dest_dir / f"{fig_name}.png")
+
+
+def plot_motivation_cache(data_dir: Path, dest_dir: Path) -> None:
+    fig, ax = plt.subplots()
+
+    l1d_access = 21_339 / 10
+    l1d_miss = 1_357 / 10
+    l2_access = 1357 / 10
+    l2_miss = 747 / 10
+
+    labels = ["L1d", "L2"]
+
+    miss_ratio = [l1d_miss / l1d_access * 100, l2_miss / l2_access * 100]
+
+    ax.bar(
+        labels,
+        miss_ratio,
+        fill=False,
+        hatch=hatch_list[2],
+        edgecolor=palette[2],
+    )
+
+    ax.set_ylabel("Miss ratio (\%)")
+
+    ax.set_yticks([0, 20, 40, 60])
+
+    ax.tick_params(axis="both", length=0)
+    ax.grid(visible=False, axis="x")
+
+    set_figsize = [width * 0.49, height * 0.55]
+
+    fig.set_size_inches(*set_figsize)
+    fig.tight_layout(pad=0.1, rect=(0.2, 0, 0.8, 1))
+
+    fig_name = "motivation_cache"
+
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
+    plt.savefig(dest_dir / f"{fig_name}.png")
 
 
 @click.command()
@@ -2014,6 +2168,8 @@ def main(data_dir, plot_dir, pick):
             plot_mica_throughput,
             plot_mica_latency,
             plot_log_monitor,
+            plot_motivation_pcie_bw,
+            plot_motivation_cache,
         ]
     else:
         function_name = f"plot_{pick}"

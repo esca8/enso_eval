@@ -43,8 +43,8 @@ DUT_HOSTNAME = "scotchbuild"
 NORMAN_PATH = "/home/sadok/norman"
 NORMAN_EVAL_PATH = "/home/sadok/norman_eval"
 
-# RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/app_event'
-RUN_NORMAN_ECHO_CMD = f"sudo {NORMAN_PATH}/software/build/examples/app"
+# RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/echo_event'
+RUN_NORMAN_ECHO_CMD = f"sudo {NORMAN_PATH}/software/build/examples/echo"
 RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = RUN_NORMAN_ECHO_CMD
 RUN_DPDK_ECHO_CMD = f"sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server"
 RUN_SETUP_CMD = f"sudo {NORMAN_EVAL_PATH}/setup.sh"

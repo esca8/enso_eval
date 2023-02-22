@@ -187,51 +187,50 @@ static inline int port_init(uint16_t port, struct rte_mempool* mbuf_pool,
   return 0;
 }
 
-// Dummy struct allowing unaligned pointer accesses
-struct __attribute__((__packed__)) ua_uint64_t { uint64_t v; };
+static uint16_t process_buffer(word_t *buf,
+                               const word_t word_cnt,
+                               word_t *query_word_ids,
+                               word_t **intersection_tmp,
+                               word_t *const *word_to_docids) {
+  word_t query_word_cnt = buf[0];
+  const uint16_t query_len = (sizeof(word_t) + (
+    query_word_cnt * sizeof(word_t)));
 
-static uint16_t process_buffer(ua_uint64_t *buf,
-                               const unsigned word_cnt,
-                               uint32_t *query_word_ids,
-                               uint32_t **intersection_tmp,
-                               uint32_t *const *word_to_docids) {
-  // uint64_t sent_time = buf[0].v;
-  uint64_t query_word_cnt = buf[1].v;
-  const uint64_t query_len = (8 + 8 + (query_word_cnt * 8));
-  const uint64_t max_buf_len = (1518 -
+  const uint16_t max_buf_len = (1518 -
                                 sizeof(struct rte_ether_hdr) -
                                 sizeof(struct rte_ipv4_hdr) -
                                 sizeof(struct rte_udp_hdr));
 
   if (unlikely(query_len > max_buf_len)) {
-    printf("ERROR: received query_len > max_buf_len (%lu > %lu)\n",
-           query_len, max_buf_len);
+    printf("ERROR: received query_len > max_buf_len (%u > %u)\n",
+           (uint32_t) query_len, max_buf_len);
   }
   if (unlikely(query_word_cnt > MAX_QUERY_WORDS)) {
-    printf("ERROR: received query_word_cnt > MAX_QUERY_WORDS (%lu > %u)\n",
-           query_word_cnt, MAX_QUERY_WORDS);
+    printf("ERROR: received query_word_cnt > MAX_QUERY_WORDS (%u > %u)\n",
+           (uint32_t) query_word_cnt, MAX_QUERY_WORDS);
   }
-  for (unsigned i = 0; i < query_word_cnt; i++) {
-    query_word_ids[i] = buf[2 + i].v;
+  for (word_t i = 0; i < query_word_cnt; i++) {
+    query_word_ids[i] = buf[1 + i];
     if (unlikely(query_word_ids[i] > word_cnt)) {
       printf("ERROR: received word_id > word_cnt (%u > %u)\n",
-             query_word_ids[i], word_cnt);
+             (uint32_t) query_word_ids[i], (uint32_t) word_cnt);
     }
   }
-  uint32_t *result = search_words(query_word_ids, query_word_cnt,
-                                  word_to_docids, intersection_tmp);
+  word_t *result = search_words(query_word_ids, query_word_cnt,
+                                word_to_docids, intersection_tmp);
 
   // Write the response into the buffer
-  const uint16_t intersection_size = result[0];
-  const uint16_t result_len = (8 + 8 + (intersection_size * 8));
+  const word_t intersection_size = result[0];
+  const uint16_t result_len = (sizeof(word_t) + (
+    intersection_size * sizeof(word_t)));
 
   if (unlikely(result_len > max_buf_len)) {
-    printf("ERROR: result_len > max_buf_len (%u > %lu)\n",
-           result_len, max_buf_len);
+    printf("ERROR: result_len > max_buf_len (%u > %u)\n",
+           result_len, (uint32_t) max_buf_len);
   }
-  buf[1].v = intersection_size;
-  for (unsigned i = 0; i < intersection_size; i++) {
-    buf[2 + i].v = result[1 + i];
+  buf[0] = intersection_size;
+  for (word_t i = 0; i < intersection_size; i++) {
+    buf[1 + i] = result[1 + i];
   }
   return result_len;
 }
@@ -252,22 +251,22 @@ static int lcore_work(void* arg) {
   unsigned lcore_idx = first_queue / q_per_core;
 
   // Create lcore-private copies of word mappings to avoid false sharing
-  uint32_t *lcore_word_to_docids_bin = ((uint32_t *) rte_malloc(
+  word_t *lcore_word_to_docids_bin = ((word_t *) rte_malloc(
     "word_to_docids_bin", sizeof(word_to_docids_bin), 0));
 
   memcpy(lcore_word_to_docids_bin, word_to_docids_bin,
          sizeof(word_to_docids_bin));
 
-  uint32_t **lcore_word_to_docids = (uint32_t **) rte_malloc(
-    "word_to_docids", word_to_docids_bin[0] * sizeof(uint32_t*), 0);
+  word_t **lcore_word_to_docids = (word_t **) rte_malloc(
+    "word_to_docids", word_to_docids_bin[0] * sizeof(word_t*), 0);
 
   // Scratch buffers and intermediate state
-  uint32_t query_word_ids[MAX_QUERY_WORDS];
-  uint32_t *intersection_tmp[2];
+  word_t query_word_ids[MAX_QUERY_WORDS];
+  word_t *intersection_tmp[2];
   for (int i = 0; i < 2; i++) {
     intersection_tmp[i] = (
-      (uint32_t*) rte_malloc("intersection_tmp",
-        (1 + MAX_INSERSECTION_DOCS) * sizeof(uint32_t), 0));
+      (word_t*) rte_malloc("intersection_tmp",
+        (1 + MAX_INSERSECTION_DOCS) * sizeof(word_t), 0));
   }
 
   // Random sleep to avoid output mangling
@@ -277,9 +276,9 @@ static int lcore_work(void* arg) {
   nanosleep(&tv, NULL);
   printf("Starting core %u with first queue %u\n", lcore_id, first_queue);
 
-  uint32_t word_cnt;
+  word_t word_cnt;
   load_docs(&word_cnt, lcore_word_to_docids, lcore_word_to_docids_bin);
-  printf("Core %u: Loaded %d words\n", lcore_id, word_cnt);
+  printf("Core %u: Loaded %d words\n", lcore_id, (unsigned int) word_cnt);
 
   warn_if_not_same_numa(0);
 
@@ -298,7 +297,7 @@ static int lcore_work(void* arg) {
         struct rte_ether_hdr *l2_hdr = rte_pktmbuf_mtod(bufs[i], struct rte_ether_hdr *);
         struct rte_ipv4_hdr *l3_hdr = (struct rte_ipv4_hdr *) (l2_hdr + 1);
         struct rte_udp_hdr *l4_hdr = (struct rte_udp_hdr *) (l3_hdr + 1);
-        struct ua_uint64_t *buf = (struct ua_uint64_t *) (l4_hdr + 1);
+        word_t *buf = (word_t *) (l4_hdr + 1);
 
         // Process the packet payload
         uint16_t result_len = process_buffer(buf, word_cnt, query_word_ids,

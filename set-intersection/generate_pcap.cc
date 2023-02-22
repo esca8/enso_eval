@@ -54,20 +54,17 @@ constexpr uint32_t kMaxPktSize = 1518;
 constexpr char kDstMac[] = "b4:96:91:a4:02:e9";
 constexpr char kSrcMac[] = "bb:bb:bb:bb:bb:bb";
 
-// Dummy struct allowing unaligned pointer accesses
-struct __attribute__((__packed__)) ua_uint64_t { uint64_t v; };
-
-double *generate_cdf(const uint32_t word_cnt,
-                     uint32_t *const *word_to_docids) {
+double *generate_cdf(const word_t word_cnt,
+                     word_t *const *word_to_docids) {
     double *cdf = new double[word_cnt]; // Retval
 
     uint32_t total_count = 0;
     double cumulative_frequency = 0;
-    for (size_t idx = 0; idx < word_cnt; idx++) {
+    for (word_t idx = 0; idx < word_cnt; idx++) {
         total_count += word_to_docids[idx][0];
     }
     std::cout << "Total count is: " << total_count << std::endl;
-    for (size_t idx = 0; idx < word_cnt; idx++) {
+    for (word_t idx = 0; idx < word_cnt; idx++) {
         cumulative_frequency += (
             (double) word_to_docids[idx][0]) / total_count;
 
@@ -77,18 +74,18 @@ double *generate_cdf(const uint32_t word_cnt,
     return cdf;
 }
 
-uint32_t get_word_id(const uint32_t word_cnt,
-                     const double *cdf,
-                     const double rand) {
-    for (uint32_t id = 0; id < word_cnt; id++) {
+word_t get_word_id(const word_t word_cnt,
+                   const double *cdf,
+                   const double rand) {
+    for (word_t id = 0; id < word_cnt; id++) {
         if (rand < cdf[id]) { return id + 1; }
     }
     return word_cnt;
 }
 
 constexpr static uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
-  return (((uint32_t)a) << 24) | (((uint32_t)b) << 16) | (((uint32_t)c) << 8) |
-         ((uint32_t)d);
+  return (((uint32_t) a) << 24) | (((uint32_t) b) << 16) | (((uint32_t) c) << 8) |
+         ((uint32_t) d);
 }
 
 int main(int argc, char const* argv[]) {
@@ -97,12 +94,12 @@ int main(int argc, char const* argv[]) {
         exit(1);
     }
     // Load words
-    uint32_t **word_to_docids = (uint32_t **) malloc(
-        word_to_docids_bin[0] * sizeof(uint32_t*));
+    word_t **word_to_docids = (word_t **) malloc(
+        word_to_docids_bin[0] * sizeof(word_t*));
 
-    uint32_t word_cnt;
+    word_t word_cnt;
     load_docs(&word_cnt, word_to_docids, word_to_docids_bin);
-    printf("Loaded %d words\n", word_cnt); // Debug: word count
+    printf("Loaded %d words\n", (uint32_t) word_cnt); // Debug: word count
 
     // Generate cdf
     double *cdf = generate_cdf(word_cnt, word_to_docids);
@@ -158,25 +155,28 @@ int main(int argc, char const* argv[]) {
         l3_hdr->daddr = htonl(dst_ip + (uint32_t) packet_idx);
         l3_hdr->saddr = htonl(src_ip + (uint32_t) packet_idx);
 
-        uint16_t query_word_cnt = 2 + (rand() % 3); // Choose 2-4 words
+        word_t query_word_cnt = 2 + (rand() % 3);
+        word_t *buf = (word_t *) (l4_hdr + 1);
 
-        struct ua_uint64_t *buf = (struct ua_uint64_t *) (l4_hdr + 1);
-        buf[0].v = 0;
-        buf[1].v = query_word_cnt;
-
-        for (uint16_t query_idx = 0; query_idx < query_word_cnt; query_idx++) {
-            uint32_t word_id = get_word_id(word_cnt, cdf, dis(gen));
-            buf[2 + query_idx].v = (uint64_t) word_id;
+        buf[0] = query_word_cnt;
+        for (word_t query_idx = 0; query_idx < query_word_cnt; query_idx++) {
+            buf[1 + query_idx] = get_word_id(word_cnt, cdf, dis(gen));
         }
-        uint16_t query_len = (8 + 8 + (query_word_cnt * 8));
+        uint16_t query_len = (sizeof(word_t) + (query_word_cnt * sizeof(word_t)));
         uint16_t l4_len = sizeof(struct udphdr) + query_len;
         l4_hdr->len = htons(l4_len);
 
         uint16_t l3_len = sizeof(struct iphdr) + l4_len;
         l3_hdr->tot_len = htons(l3_len);
 
-        pkt_hdr.len = sizeof(struct ether_header) + l3_len + 4;
-        pkt_hdr.caplen = pkt_hdr.len + 4;
+        uint16_t l2_len = sizeof(struct ether_header) + l3_len + 4;
+        uint16_t aligned_l2_len = std::max(l2_len, (uint16_t) 64);
+        pkt_hdr.len = aligned_l2_len;
+        pkt_hdr.caplen = aligned_l2_len;
+
+        // Recompute and set L3 length based on ethernet size
+        l3_len = aligned_l2_len - sizeof(struct ether_header) - 4;
+        l3_hdr->tot_len = htons(l3_len);
 
         ++(ts.tv_usec);
         pcap_dump((u_char*) pdumper, &pkt_hdr, pkt);

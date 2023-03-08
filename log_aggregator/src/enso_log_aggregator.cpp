@@ -30,12 +30,11 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <norman/consts.h>
-#include <norman/helpers.h>
-#include <norman/socket.h>
+#include <enso/consts.h>
+#include <enso/helpers.h>
+#include <enso/socket.h>
 #include <pthread.h>
 #include <rte_errno.h>
-#include <rte_ether.h>
 #include <rte_ip.h>
 #include <sched.h>
 #include <x86intrin.h>
@@ -50,13 +49,7 @@
 #include <thread>
 #include <vector>
 
-#include "constants.h" // Include first
-#include "minheap.h"
-#include "geometric.h"
-#include "xxhash.h"
-#include "nitrosketch.h"
-
-#define SEND_BACK
+#include "log_aggregator.hpp"
 
 typedef struct {
   int socket_fd;
@@ -76,23 +69,32 @@ int main(int argc, char** argv) {
   uint64_t nb_batches = 0;
   uint64_t nb_pkts = 0;
 
-  if (argc != 3) {
-    std::cerr << "Usage: " << argv[0] << " core nb_queues"
-              << std::endl;
+  int ret = rte_eal_init(argc, argv);
+  if (ret < 0) {
+    rte_exit(EXIT_FAILURE, "Error with EAL initialization\n");
+  }
+
+  argc -= ret;
+  argv += ret;
+
+  if (argc != 5) {
+    std::cerr << "Usage: " << argv[0]
+              << " core nb_queues regex_filename nb_streams" << std::endl;
     return 1;
   }
 
   int core_id = atoi(argv[1]);
   int nb_queues = atoi(argv[2]);
+  std::string regex_filename = argv[3];
+  uint32_t nb_streams = atoi(argv[4]);
 
   uint32_t addr_offset = core_id * nb_queues;
 
   signal(SIGINT, int_handler);
 
   std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
-                                           &nb_batches, &nb_pkts] {
-    uint32_t tx_pr_head = 0;
-    uint32_t tx_pr_tail = 0;
+                                           &nb_batches, &nb_pkts, &nb_streams,
+                                           &regex_filename] {
     tx_pending_request_t* tx_pending_requests =
         new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
 
@@ -103,7 +105,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < nb_queues; ++i) {
       // TODO(sadok) can we make this a valid file descriptor?
       std::cout << "Creating queue " << i << std::endl;
-      int socket_fd = norman::socket(AF_INET, SOCK_DGRAM, nb_queues);
+      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
 
       if (socket_fd == -1) {
         std::cerr << "Problem creating socket (" << errno
@@ -111,35 +113,41 @@ int main(int argc, char** argv) {
         exit(2);
       }
 
+      struct sockaddr_in addr;
+      memset(&addr, 0, sizeof(addr));
+
+      uint32_t ip_address = ntohl(inet_addr("192.168.0.0"));
+      ip_address += addr_offset + i;
+
+      addr.sin_family = AF_INET;
+      addr.sin_addr.s_addr = htonl(ip_address);
+      addr.sin_port = htons(80);
+
+      if (enso::bind(socket_fd, (struct sockaddr*)&addr, sizeof(addr))) {
+        std::cerr << "Problem binding socket (" << errno
+                  << "): " << strerror(errno) << std::endl;
+        exit(3);
+      }
+
       std::cout << "Done creating queue " << i << std::endl;
     }
 
-    // NitroSketch: DS init
-    uint64_t pkt_count = 0;
-#ifdef NITRO_CMS
-    CountMinSketch cm;
-#endif
-
-#ifdef NITRO_CS
-    CountSketch cs;
-#endif
-
-    // NitroSketch: hook init
-#ifdef NITRO_CMS
-    cm_init(&cm, CM_COL_NO, 0.01);
-#endif
-#ifdef NITRO_CS
-    cs_init(&cs, CS_COL_NO, 0.01);
-#endif
+    LogAggregator log_aggregator(regex_filename, nb_streams);
+    int ret = log_aggregator.setup();
+    if (ret) {
+      std::cerr << "Issue setting up log aggregator: \"" << rte_strerror(ret)
+                << "\"" << std::endl;
+      exit(3);
+    }
 
     setup_done = 1;
 
     unsigned char* buf;
+    uint64_t nb_matches = 0;
 
-    while (likely(keep_running)) {
+    while (keep_running) {
       int socket_fd;
-      int recv_len =
-          norman::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
+      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
 
       if (unlikely(recv_len < 0)) {
         std::cerr << "Error receiving" << std::endl;
@@ -147,82 +155,22 @@ int main(int argc, char** argv) {
       }
 
       if (likely(recv_len > 0)) {
-        int processed_bytes = 0;
-        uint8_t* pkt = buf;
-
-        while (processed_bytes < recv_len) {
-          pkt_count++;
-
-          uint16_t pkt_len = norman::get_pkt_len(pkt);
-          uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
-          uint16_t pkt_aligned_len = nb_flits * 64;
-          struct rte_ether_hdr *eth_hdr = (
-            (struct rte_ether_hdr*) pkt);
-
-          if (likely(eth_hdr->ether_type ==
-                     rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
-
-            while(pkt_count >= cm.nextUpdate) {
-              struct rte_ipv4_hdr *ip_hdr = (
-                  (struct rte_ipv4_hdr *) (eth_hdr + 1));
-
-              uint64_t flow_key = (ip_hdr->src_addr |
-                                   (((uint64_t) ip_hdr->dst_addr) << 32));
-#ifdef NITRO_CMS
-              cm_processing(&cm, flow_key);
-#endif
-
-#ifdef NITRO_CS
-              cs_processing(&cs, flow_key);
-#endif
-            }
-          }
-          // Swap MAC
-          auto temp_mac_addr = eth_hdr->s_addr;
-          eth_hdr->s_addr = eth_hdr->d_addr;
-          eth_hdr->d_addr = temp_mac_addr;
-
-          processed_bytes += pkt_aligned_len;
-          pkt += pkt_aligned_len;
-          ++nb_pkts;
-        }
+        nb_matches += log_aggregator.lookup(buf, recv_len, socket_fd);
 
         ++nb_batches;
         recv_bytes += recv_len;
 
-#ifdef SEND_BACK
-        uint64_t phys_addr = norman::convert_buf_addr_to_phys(socket_fd, buf);
-        norman::send(socket_fd, (void*)phys_addr, recv_len, 0);
-
-        // TODO(sadok): This should be transparent to the app.
-        // Save transmission request so that we can free the buffer once
-        // it's complete.
-        tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
-        tx_pending_requests[tx_pr_tail].length = recv_len;
-        tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
-#else
-        free_pkt_buf(socket_fd, recv_len);
-#endif
+        enso::free_pkt_buf(socket_fd, recv_len);
       }
-
-#ifdef SEND_BACK
-      uint32_t nb_tx_completions = norman::get_completions(0);
-
-      // Free data that was already sent.
-      for (uint32_t i = 0; i < nb_tx_completions; ++i) {
-        tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
-        norman::free_pkt_buf(tx_req.socket_fd, tx_req.length);
-        tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
-      }
-#endif
     }
-    print_sketch(&cm, "output_norman_nitrosketch.txt");
+
+    std::cout << "Total matches: " << nb_matches << std::endl;
 
     // TODO(sadok): it is also common to use the close() syscall to close a
     // UDP socket.
     for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-      norman::print_sock_stats(socket_fd);
-      norman::shutdown(socket_fd, SHUT_RDWR);
+      enso::print_sock_stats(socket_fd);
+      enso::shutdown(socket_fd, SHUT_RDWR);
     }
 
     delete[] tx_pending_requests;

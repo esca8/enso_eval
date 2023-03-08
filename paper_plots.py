@@ -505,12 +505,12 @@ def __generic_plot_rate_vs_ddio_ways(
 
 def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "norman": (SYSTEM_NAME, "norman_throughput.csv"),
+        "enso": (SYSTEM_NAME, "enso_throughput.csv"),
         "e810": ("E810", "dpdk_e810_throughput.csv"),
     }
 
     data_filter = {
-        "norman": {
+        "enso": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
@@ -550,12 +550,12 @@ def plot_rate_vs_cores_vs_pkt_sizes(data_dir: Path, dest_dir: Path) -> None:
     pkt_sizes = [64, 128, 256, 512, 1024, 1518]
 
     base_configs = {
-        # 'norman': (SYSTEM_NAME, 'norman_throughput.csv'),
+        # 'enso': (SYSTEM_NAME, 'enso_throughput.csv'),
         "e810": ("E810", "dpdk_e810_throughput.csv")
     }
 
     base_data_filter = {
-        "norman": {
+        "enso": {
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
@@ -601,12 +601,12 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
     fig_name = "rate_vs_cores_vs_pkt_sizes_multi_plot"
 
     base_configs = {
-        "norman": (SYSTEM_NAME, "norman_throughput.csv"),
+        "enso": (SYSTEM_NAME, "enso_throughput.csv"),
         "e810": ("E810", "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
-        "norman": {
+        "enso": {
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
@@ -714,13 +714,13 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
 def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "norman_cached": (
+        "enso_cached": (
             f"{SYSTEM_NAME} (Cached)",
-            "norman_maglev_throughput_1000_16.csv",
+            "enso_maglev_throughput_1000_16.csv",
         ),
-        "norman_syn": (
+        "enso_syn": (
             f"{SYSTEM_NAME} (SYN Flood)",
-            "norman_maglev_throughput_1000_1048576.csv",
+            "enso_maglev_throughput_1000_1048576.csv",
         ),
         "e810_cached": (
             "E810 (Cached)",
@@ -733,14 +733,14 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
     }
 
     data_filter = {
-        "norman_cached": {
+        "enso_cached": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
             # "ddio_ways": "2",
         },
-        "norman_syn": {
+        "enso_syn": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
@@ -787,22 +787,22 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
 
 
 def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
-    norman_configs = {
-        "norman_syn_1": (
+    enso_configs = {
+        "enso_syn_1": (
             f"{SYSTEM_NAME} (1 core)",
-            Path("norman_maglev_throughput_1000_1048576.csv"),
+            Path("enso_maglev_throughput_1000_1048576.csv"),
         ),
-        "norman_syn_2": (
+        "enso_syn_2": (
             f"{SYSTEM_NAME} (2 cores)",
-            Path("norman_maglev_throughput_1000_1048576.csv"),
+            Path("enso_maglev_throughput_1000_1048576.csv"),
         ),
-        "norman_syn_4": (
+        "enso_syn_4": (
             f"{SYSTEM_NAME} (4 cores)",
-            Path("norman_maglev_throughput_1000_1048576.csv"),
+            Path("enso_maglev_throughput_1000_1048576.csv"),
         ),
-        "norman_syn_8": (
+        "enso_syn_8": (
             f"{SYSTEM_NAME} (8 cores)",
-            Path("norman_maglev_throughput_1000_1048576.csv"),
+            Path("enso_maglev_throughput_1000_1048576.csv"),
         ),
     }
     e810_configs = {
@@ -825,28 +825,28 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
     }
 
     data_filter = {
-        "norman_syn_1": {
+        "enso_syn_1": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
             "nb_cores": "1",
         },
-        "norman_syn_2": {
+        "enso_syn_2": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
             "nb_cores": "2",
         },
-        "norman_syn_4": {
+        "enso_syn_4": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
             "nb_cores": "4",
         },
-        "norman_syn_8": {
+        "enso_syn_8": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "cpu_clock": "3100000",
@@ -885,9 +885,9 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
     __generic_plot_rate_vs_ddio_ways(
         data_dir,
         dest_dir,
-        norman_configs,
+        enso_configs,
         data_filter,
-        "maglev_ddio_norman",
+        "maglev_ddio_enso",
         use_rates=True,
         use_throughput=False,
         legend_kwargs=dict(
@@ -913,12 +913,12 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
     base_configs = {
-        "norman": (f"{SYSTEM_NAME_SHORT}", data_dir / "norman_throughput.csv"),
+        "enso": (f"{SYSTEM_NAME_SHORT}", data_dir / "enso_throughput.csv"),
         "e810": ("E810", data_dir / "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
-        "norman": {
+        "enso": {
             "queues_per_core": "4",
             "nb_cores": "1",
             "nb_cycles": "0",
@@ -1007,12 +1007,12 @@ def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_throughput_vs_cycles(data_dir: Path, dest_dir: Path) -> None:
     base_configs = {
-        "norman": (f"{SYSTEM_NAME_SHORT}", data_dir / "norman_throughput.csv"),
+        "enso": (f"{SYSTEM_NAME_SHORT}", data_dir / "enso_throughput.csv"),
         "e810": ("E810", data_dir / "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
-        "norman": {
+        "enso": {
             "queues_per_core": "4",
             "nb_cores": "1",
             "cpu_clock": "3100000",
@@ -1231,98 +1231,98 @@ def _generic_plot_rtt_vs_load(
 
 
 def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
-    norman_lat_opt_prefix = "norman_lat"
+    enso_lat_opt_prefix = "enso_lat"
     if lat_opt:
         fig_name = "rtt_vs_load_lat_opt"
-        norman_prefix = "norman_lat"
+        enso_prefix = "enso_lat"
     else:
         fig_name = "rtt_vs_load"
-        norman_prefix = "norman"
+        enso_prefix = "enso"
 
-    norman_configs = {
-        "norman_64": (
+    enso_configs = {
+        "enso_64": (
             f"{SYSTEM_NAME_SHORT} 64B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-64_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-64_1_4_3100000_{{load}}.csv",
         ),
-        "norman_128": (
+        "enso_128": (
             f"{SYSTEM_NAME_SHORT} 128B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-128_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-128_1_4_3100000_{{load}}.csv",
         ),
-        "norman_256": (
+        "enso_256": (
             f"{SYSTEM_NAME_SHORT} 256B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-256_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-256_1_4_3100000_{{load}}.csv",
         ),
-        "norman_512": (
+        "enso_512": (
             f"{SYSTEM_NAME_SHORT} 512B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-512_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-512_1_4_3100000_{{load}}.csv",
         ),
-        "norman_1024": (
+        "enso_1024": (
             f"{SYSTEM_NAME_SHORT} 1024B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-1024_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-1024_1_4_3100000_{{load}}.csv",
         ),
-        "norman_1518": (
+        "enso_1518": (
             f"{SYSTEM_NAME_SHORT} 1518B",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
         ),
     }
-    norman_data_filter = {
-        "norman_64": {
+    enso_data_filter = {
+        "enso_64": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_128": {
+        "enso_128": {
             "pkt_size": "128",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_256": {
+        "enso_256": {
             "pkt_size": "256",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_512": {
+        "enso_512": {
             "pkt_size": "512",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_1024": {
+        "enso_1024": {
             "pkt_size": "1024",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_1518": {
+        "enso_1518": {
             "pkt_size": "1518",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
     }
 
-    norman_lat_opt_configs = {
-        "norman_lat_opt_64": (
+    enso_lat_opt_configs = {
+        "enso_lat_opt_64": (
             f"{SYSTEM_NAME_SHORT} (Pref.) 64B",
-            f"{norman_lat_opt_prefix}_hist.csv",
-            f"{norman_lat_opt_prefix}_hist-64_1_4_3100000_{{load}}.csv",
+            f"{enso_lat_opt_prefix}_hist.csv",
+            f"{enso_lat_opt_prefix}_hist-64_1_4_3100000_{{load}}.csv",
         ),
-        "norman_lat_opt_1518": (
+        "enso_lat_opt_1518": (
             f"{SYSTEM_NAME_SHORT} (Pref.) 1518B",
-            f"{norman_lat_opt_prefix}_hist.csv",
-            f"{norman_lat_opt_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
+            f"{enso_lat_opt_prefix}_hist.csv",
+            f"{enso_lat_opt_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
         ),
     }
-    norman_lat_opt_data_filter = {
-        "norman_lat_opt_64": {
+    enso_lat_opt_data_filter = {
+        "enso_lat_opt_64": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_lat_opt_1518": {
+        "enso_lat_opt_1518": {
             "pkt_size": "1518",
             "queues_per_core": "4",
             "nb_cores": "1",
@@ -1391,8 +1391,8 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
     }
 
     # _generic_plot_rtt_vs_load(
-    #     data_dir, dest_dir, norman_configs, norman_data_filter,
-    #     f'{fig_name}_{norman_prefix}', set_figsize=[width, height],
+    #     data_dir, dest_dir, enso_configs, enso_data_filter,
+    #     f'{fig_name}_{enso_prefix}', set_figsize=[width, height],
     #     # legend_kwargs=dict(
     #     #     loc='lower left', ncol=2, bbox_to_anchor=(0, 1)
     #     # )
@@ -1412,11 +1412,11 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
     pkt_sizes = [64, 1518]
     filtered_configs = {p: {} for p in pkt_sizes}
     for pkt_size in pkt_sizes:
-        for k, v in norman_configs.items():
+        for k, v in enso_configs.items():
             if str(pkt_size) in k:
                 filtered_configs[pkt_size][k] = v
 
-        # for k, v in norman_lat_opt_configs.items():
+        # for k, v in enso_lat_opt_configs.items():
         #     if str(pkt_size) in k:
         #         filtered_configs[pkt_size][k] = v
 
@@ -1431,8 +1431,8 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
             ax,
             data_dir,
             config,
-            (norman_data_filter | e810_data_filter),
-            # ax, data_dir, config, (norman_data_filter | norman_lat_opt_data_filter | e810_data_filter),
+            (enso_data_filter | e810_data_filter),
+            # ax, data_dir, config, (enso_data_filter | enso_lat_opt_data_filter | e810_data_filter),
             plot_p50=True,
             plot_p99=True,
         )
@@ -1483,9 +1483,9 @@ def plot_rtt_vs_load_lat_opt(data_dir: Path, dest_dir: Path):
 
 def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "norman": (
+        "enso": (
             SYSTEM_NAME_SHORT,
-            "norman_pcie_bw-64_{cores}_4_3100000_100000000000.csv",
+            "enso_pcie_bw-64_{cores}_4_3100000_100000000000.csv",
             "Socket0,IIO Stack 2 - PCIe1,Part0 (1st x16/x8/x4),",
         ),
         "dpdk_e810": (
@@ -1496,7 +1496,7 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
     }
 
     pcie_bw_names = {
-        "norman": f"{SYSTEM_NAME_SHORT} Goodput",
+        "enso": f"{SYSTEM_NAME_SHORT} Goodput",
         "dpdk_e810": "E810 Goodput",
     }
 
@@ -1626,13 +1626,13 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
     configs = {
         "reactive_desc": (
             "Reactive",
-            "norman_hist.csv",
-            "norman_hist-64_1_4_3100000_{load}.csv",
+            "enso_hist.csv",
+            "enso_hist-64_1_4_3100000_{load}.csv",
         ),
         "desc_per_pkt": (
             "Per packet",
-            "norman_desc_per_pkt_hist.csv",
-            "norman_desc_per_pkt_hist-64_1_4_3100000_{load}.csv",
+            "enso_desc_per_pkt_hist.csv",
+            "enso_desc_per_pkt_hist-64_1_4_3100000_{load}.csv",
         ),
     }
     data_filter = {
@@ -1669,19 +1669,19 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
 def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
     fig_name = "rtt_vs_load_pref_desc"
 
-    norman_prefix = "norman"
-    norman_lat_opt_prefix = "norman_lat"
+    enso_prefix = "enso"
+    enso_lat_opt_prefix = "enso_lat"
 
     configs = {
-        "norman_64": (
+        "enso_64": (
             f"{SYSTEM_NAME_SHORT} (No pref.)",
-            f"{norman_prefix}_hist.csv",
-            f"{norman_prefix}_hist-64_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist.csv",
+            f"{enso_prefix}_hist-64_1_4_3100000_{{load}}.csv",
         ),
-        "norman_lat_opt_64": (
+        "enso_lat_opt_64": (
             f"{SYSTEM_NAME_SHORT} (Pref.)",
-            f"{norman_lat_opt_prefix}_hist.csv",
-            f"{norman_lat_opt_prefix}_hist-64_1_2_3100000_{{load}}.csv",
+            f"{enso_lat_opt_prefix}_hist.csv",
+            f"{enso_lat_opt_prefix}_hist-64_1_2_3100000_{{load}}.csv",
         ),
         "e810_64": (
             "E810",
@@ -1690,12 +1690,12 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
         ),
     }
     data_filter = {
-        "norman_64": {
+        "enso_64": {
             "pkt_size": "64",
             "queues_per_core": "4",
             "nb_cores": "1",
         },
-        "norman_lat_opt_64": {
+        "enso_lat_opt_64": {
             "pkt_size": "64",
             "queues_per_core": "2",
             "nb_cores": "1",
@@ -1723,13 +1723,13 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "single_dsc_queue_1": ("1 core", data_dir / "norman_throughput.csv"),
-        "single_dsc_queue_2": ("2 cores", data_dir / "norman_throughput.csv"),
-        "single_dsc_queue_4": ("4 cores", data_dir / "norman_throughput.csv"),
-        "single_dsc_queue_8": ("8 cores", data_dir / "norman_throughput.csv"),
+        "single_dsc_queue_1": ("1 core", data_dir / "enso_throughput.csv"),
+        "single_dsc_queue_2": ("2 cores", data_dir / "enso_throughput.csv"),
+        "single_dsc_queue_4": ("4 cores", data_dir / "enso_throughput.csv"),
+        "single_dsc_queue_8": ("8 cores", data_dir / "enso_throughput.csv"),
         # 'multiple_dsc_queue': (
         #     'Dsc. queue per pkt. queue',
-        #     data_dir / 'norman_mult_dsc_queue_throughput.csv'
+        #     data_dir / 'enso_mult_dsc_queue_throughput.csv'
         # )
     }
 
@@ -1834,7 +1834,7 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
 def plot_latency_cdf(data_dir: Path, dest_dir: Path) -> None:
     # Data parameters.
     configs = [
-        (SYSTEM_NAME, "norman_hist-64_1_4_3100000_1000000000.csv"),
+        (SYSTEM_NAME, "enso_hist-64_1_4_3100000_1000000000.csv"),
         ("E810", "dpdk_e810_hist-64_1_1_3100000_1000000000.csv"),
     ]
 
@@ -1901,18 +1901,18 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path) -> None:
     nb_cores_list = [1, 2, 4, 8]
     data = []
     dpdk_rate_by_nb_cores = {}
-    norman_rate_by_nb_cores = {}
+    enso_rate_by_nb_cores = {}
     with open(data_dir / config_file, newline="") as f:
         rd = csv.DictReader(f)
         for row in rd:
             nb_cores = int(row["nb_cores"])
             rate_dpdk = float(row["tpt_dpdk"])
-            rate_norman = float(row["tpt_norman"])
+            rate_enso = float(row["tpt_enso"])
             dpdk_rate_by_nb_cores[nb_cores] = rate_dpdk
-            norman_rate_by_nb_cores[nb_cores] = rate_norman
+            enso_rate_by_nb_cores[nb_cores] = rate_enso
 
     config_summary = {
-        "medians": [norman_rate_by_nb_cores[c] for c in nb_cores_list],
+        "medians": [enso_rate_by_nb_cores[c] for c in nb_cores_list],
         "errors": [0] * len(nb_cores_list),
         "label": SYSTEM_NAME,
     }
@@ -1949,24 +1949,24 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
     dpdk_rtts = []
     dpdk_errors = []
 
-    norman_tpt = []
-    norman_rtts = []
-    norman_errors = []
+    enso_tpt = []
+    enso_rtts = []
+    enso_errors = []
     with open(data_dir / config_file, newline="") as f:
         rd = csv.DictReader(f)
         for row in rd:
             dpdk_tpt.append(float(row["tpt_dpdk"]))
             dpdk_rtts.append(float(row["lat_dpdk"]))
             dpdk_errors.append(float(row["lat_dpdk_err"]))
-            norman_tpt.append(float(row["tpt_norman"]))
-            norman_rtts.append(float(row["lat_norman"]))
-            norman_errors.append(float(row["lat_norman_err"]))
+            enso_tpt.append(float(row["tpt_enso"]))
+            enso_rtts.append(float(row["lat_enso"]))
+            enso_errors.append(float(row["lat_enso_err"]))
 
     fig, ax = plt.subplots()
     fig.set_size_inches(*figsize_third)
     ax.plot(
-        norman_tpt,
-        norman_rtts,
+        enso_tpt,
+        enso_rtts,
         label=SYSTEM_NAME,
     )
 
@@ -2001,7 +2001,7 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
 
     targets = []
     e810_throughput = []
-    norman_throughput = []
+    enso_throughput = []
 
     with open(data_dir / file_name, newline="") as f:
         rd = csv.DictReader(f)
@@ -2009,12 +2009,12 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
             target = row["target"]
             targets.append(f"\\texttt{{{target}}}")
             e810_throughput.append(float(row["e810"]))
-            norman_throughput.append(float(row["norman"]))
+            enso_throughput.append(float(row["enso"]))
 
     data = [
         {
             "label": SYSTEM_NAME,
-            "medians": norman_throughput,
+            "medians": enso_throughput,
         },
         {
             "label": "E810",

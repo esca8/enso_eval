@@ -11,8 +11,8 @@ link_libraries(${dpdk_LIBRARIES})
 # Includes
 include_directories(.)
 
-# Norman must be installed for this to work.
-link_libraries("norman")
+# Enso must be installed for this to work.
+link_libraries("enso")
 
 # Hyperscan must be installed for this to work.
 link_libraries("hs")
@@ -27,8 +27,8 @@ add_executable(
 )
 
 add_executable(
-    norman_log_aggregator
-    norman_log_aggregator.cpp
+    enso_log_aggregator
+    enso_log_aggregator.cpp
     build_regex_database.cpp
 )
 

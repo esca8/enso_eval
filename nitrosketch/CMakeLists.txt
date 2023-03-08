@@ -35,12 +35,12 @@ add_executable(dpdk_nitrosketch
     xxhash.cpp
 )
 
-add_executable(norman_nitrosketch
-    norman_nitrosketch.cpp
+add_executable(enso_nitrosketch
+    enso_nitrosketch.cpp
     minheap.cpp
     xxhash.cpp
 )
 
 # Link libraries
 target_link_libraries(dpdk_nitrosketch ${dpdk_LIBRARIES})
-target_link_libraries(norman_nitrosketch pthread "norman")
+target_link_libraries(enso_nitrosketch pthread "enso")

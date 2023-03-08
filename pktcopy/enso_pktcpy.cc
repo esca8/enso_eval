@@ -30,15 +30,17 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <norman/consts.h>
-#include <norman/helpers.h>
-#include <norman/socket.h>
+#include <enso/consts.h>
+#include <enso/helpers.h>
+#include <enso/socket.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ether.h>
-#include <rte_udp.h>
 #include <rte_ip.h>
+#include <rte_udp.h>
 #include <sched.h>
+#include <unistd.h>
 #include <x86intrin.h>
 
 #include <cerrno>
@@ -46,26 +48,25 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
-#include <unistd.h>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "norman_userlib.h"
+#include "enso_userlib.h"
 
 // From pcie.cpp. TODO(natre): De-duplicate.
 static int get_hugepage_fd(const std::string path, size_t size) {
   int fd = open(path.c_str(), O_CREAT | O_RDWR, S_IRWXU);
   if (fd == -1) {
-    std::cerr << "(" << errno
-              << ") Problem opening huge page file descriptor" << std::endl;
+    std::cerr << "(" << errno << ") Problem opening huge page file descriptor"
+              << std::endl;
     assert(false);
   }
-  if (ftruncate(fd, (off_t) size)) {
-    std::cerr << "(" << errno << ") Could not truncate huge page to size: "
-              << size << std::endl;
+  if (ftruncate(fd, (off_t)size)) {
+    std::cerr << "(" << errno
+              << ") Could not truncate huge page to size: " << size
+              << std::endl;
     close(fd);
     unlink(path.c_str());
     assert(false);
@@ -92,8 +93,7 @@ int main(int argc, char** argv) {
   uint64_t nb_pkts = 0;
 
   if (argc != 3) {
-    std::cerr << "Usage: " << argv[0] << " core nb_queues"
-              << std::endl;
+    std::cerr << "Usage: " << argv[0] << " core nb_queues" << std::endl;
     return 1;
   }
 
@@ -112,13 +112,13 @@ int main(int argc, char** argv) {
         new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    int cpu_id = sched_getcpu(); // Wait a bit, then get CPU id
+    int cpu_id = sched_getcpu();  // Wait a bit, then get CPU id
     std::cout << "Running socket on CPU " << cpu_id << std::endl;
 
     for (int i = 0; i < nb_queues; ++i) {
       // TODO(sadok) can we make this a valid file descriptor?
       std::cout << "Creating queue " << i << std::endl;
-      int socket_fd = norman::socket(AF_INET, SOCK_DGRAM, nb_queues);
+      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
 
       if (socket_fd == -1) {
         std::cerr << "Problem creating socket (" << errno
@@ -132,9 +132,9 @@ int main(int argc, char** argv) {
     // TX managers
     uint8_t tx_alloc_rr_idx = 0;
     TXPacketQueueManager tx_manager{};
-    const size_t txpd_size = kHugePageSize; // TX ringbuffer size
-    const std::string txpd_hp_prefix = ("/mnt/huge/set-intersect:" +
-      std::to_string(sched_getcpu()) + "_txpd");
+    const size_t txpd_size = kHugePageSize;  // TX ringbuffer size
+    const std::string txpd_hp_prefix =
+        ("/mnt/huge/set-intersect:" + std::to_string(sched_getcpu()) + "_txpd");
 
     for (uint8_t i = 0; i < TXPacketQueueManager::kNumAllocators; i++) {
       auto txpd_hp_path = txpd_hp_prefix + std::to_string(i);
@@ -146,8 +146,7 @@ int main(int argc, char** argv) {
     unsigned char* buf;
     while (keep_running) {
       int socket_fd;
-      int recv_len =
-          norman::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
+      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
 
       if (unlikely(recv_len < 0)) {
         std::cerr << "Error receiving" << std::endl;
@@ -158,36 +157,36 @@ int main(int argc, char** argv) {
         int processed_bytes = 0;
         uint8_t* pkt = buf;
 
-        uint64_t phys_addr = tx_manager.get_allocator(
-          tx_alloc_rr_idx).get_alloc_paddr();
+        uint64_t phys_addr =
+            tx_manager.get_allocator(tx_alloc_rr_idx).get_alloc_paddr();
 
         while (processed_bytes < recv_len) {
-          uint16_t pkt_len = norman::get_pkt_len(pkt);
+          uint16_t pkt_len = enso::get_pkt_len(pkt);
           uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
           uint16_t pkt_aligned_len = nb_flits * 64;
 
           // Construct the response
-          uint8_t *response = (uint8_t *) tx_manager.allocate(
-            tx_alloc_rr_idx, pkt_aligned_len);
-          assert(likely(response != NULL)); // Sanity check
+          uint8_t* response =
+              (uint8_t*)tx_manager.allocate(tx_alloc_rr_idx, pkt_aligned_len);
+          assert(likely(response != NULL));  // Sanity check
 
           memcpy(response, pkt, pkt_aligned_len);
-          struct rte_ether_hdr *l2_hdr = (struct rte_ether_hdr *) response;
+          struct rte_ether_hdr* l2_hdr = (struct rte_ether_hdr*)response;
 
           // Swap src/dst MAC fields
           auto original_src_mac = l2_hdr->s_addr;
           l2_hdr->s_addr = l2_hdr->d_addr;
           l2_hdr->d_addr = original_src_mac;
 
-          pkt += pkt_aligned_len; // Next packet
+          pkt += pkt_aligned_len;  // Next packet
           processed_bytes += pkt_aligned_len;
           ++nb_pkts;
         }
 
         ++nb_batches;
         recv_bytes += recv_len;
-        norman::free_pkt_buf(socket_fd, recv_len);
-        norman::send(socket_fd, (void*) phys_addr, recv_len, 0);
+        enso::free_pkt_buf(socket_fd, recv_len);
+        enso::send(socket_fd, (void*)phys_addr, recv_len, 0);
 
         // TODO(sadok): This should be transparent to the app.
         // Save transmission request so that we can free the buffer once
@@ -196,11 +195,11 @@ int main(int argc, char** argv) {
         tx_pending_requests[tx_pr_tail].alloc_idx = tx_alloc_rr_idx;
         tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
 
-        tx_alloc_rr_idx = ((tx_alloc_rr_idx + 1) %
-                           TXPacketQueueManager::kNumAllocators);
+        tx_alloc_rr_idx =
+            ((tx_alloc_rr_idx + 1) % TXPacketQueueManager::kNumAllocators);
       }
 
-      uint32_t nb_tx_completions = norman::get_completions(0);
+      uint32_t nb_tx_completions = enso::get_completions(0);
 
       // Free data that was already sent.
       for (uint32_t i = 0; i < nb_tx_completions; ++i) {
@@ -213,8 +212,8 @@ int main(int argc, char** argv) {
     // TODO(sadok): it is also common to use the close() syscall to close a
     // UDP socket.
     for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-      norman::print_sock_stats(socket_fd);
-      norman::shutdown(socket_fd, SHUT_RDWR);
+      enso::print_sock_stats(socket_fd);
+      enso::shutdown(socket_fd, SHUT_RDWR);
     }
 
     delete[] tx_pending_requests;

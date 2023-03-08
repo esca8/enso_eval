@@ -30,9 +30,9 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <norman/consts.h>
-#include <norman/helpers.h>
-#include <norman/socket.h>
+#include <enso/consts.h>
+#include <enso/helpers.h>
+#include <enso/socket.h>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ip.h>
@@ -49,7 +49,9 @@
 #include <thread>
 #include <vector>
 
-#include "log_aggregator.hpp"
+#include "maglev.hpp"
+
+#define SEND_BACK
 
 typedef struct {
   int socket_fd;
@@ -77,105 +79,127 @@ int main(int argc, char** argv) {
   argc -= ret;
   argv += ret;
 
-  if (argc != 5) {
-    std::cerr << "Usage: " << argv[0]
-              << " core nb_queues regex_filename nb_streams" << std::endl;
+  if (argc != 4) {
+    std::cerr << "Usage: " << argv[0] << " core nb_queues nb_backends"
+              << std::endl;
     return 1;
   }
 
   int core_id = atoi(argv[1]);
   int nb_queues = atoi(argv[2]);
-  std::string regex_filename = argv[3];
-  uint32_t nb_streams = atoi(argv[4]);
+  uint32_t nb_backends = atoi(argv[3]);
 
   uint32_t addr_offset = core_id * nb_queues;
 
   signal(SIGINT, int_handler);
 
-  std::thread socket_thread =
-      std::thread([&recv_bytes, addr_offset, nb_queues, &nb_batches, &nb_pkts,
-                   &nb_streams, &regex_filename] {
-        tx_pending_request_t* tx_pending_requests =
-            new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
+  std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
+                                           &nb_batches, &nb_pkts,
+                                           &nb_backends] {
+    uint32_t tx_pr_head = 0;
+    uint32_t tx_pr_tail = 0;
+    tx_pending_request_t* tx_pending_requests =
+        new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
 
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::this_thread::sleep_for(std::chrono::seconds(1));
 
-        std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
+    std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
 
-        for (int i = 0; i < nb_queues; ++i) {
-          // TODO(sadok) can we make this a valid file descriptor?
-          std::cout << "Creating queue " << i << std::endl;
-          int socket_fd = norman::socket(AF_INET, SOCK_DGRAM, nb_queues);
+    for (int i = 0; i < nb_queues; ++i) {
+      // TODO(sadok) can we make this a valid file descriptor?
+      std::cout << "Creating queue " << i << std::endl;
+      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
 
-          if (socket_fd == -1) {
-            std::cerr << "Problem creating socket (" << errno
-                      << "): " << strerror(errno) << std::endl;
-            exit(2);
-          }
+      if (socket_fd == -1) {
+        std::cerr << "Problem creating socket (" << errno
+                  << "): " << strerror(errno) << std::endl;
+        exit(2);
+      }
 
-          struct sockaddr_in addr;
-          memset(&addr, 0, sizeof(addr));
+      std::cout << "Done creating queue " << i << std::endl;
+    }
+    std::vector<uint32_t> backend_ips;
+    uint32_t init_ip = RTE_IPV4(10, 0, 0, 1);
+    for (uint32_t i = 0; i < nb_backends; ++i) {
+      backend_ips.push_back(init_ip + i);
+    }
+    Maglev maglev(backend_ips);
+    int ret = maglev.setup();
+    if (ret) {
+      std::cerr << "Issue setting up maglev: \"" << rte_strerror(ret) << "\""
+                << std::endl;
+      exit(3);
+    }
 
-          uint32_t ip_address = ntohl(inet_addr("192.168.0.0"));
-          ip_address += addr_offset + i;
+    setup_done = 1;
 
-          addr.sin_family = AF_INET;
-          addr.sin_addr.s_addr = htonl(ip_address);
-          addr.sin_port = htons(80);
+    unsigned char* buf;
 
-          if (norman::bind(socket_fd, (struct sockaddr*)&addr, sizeof(addr))) {
-            std::cerr << "Problem binding socket (" << errno
-                      << "): " << strerror(errno) << std::endl;
-            exit(3);
-          }
+    while (keep_running) {
+      int socket_fd;
+      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
 
-          std::cout << "Done creating queue " << i << std::endl;
+      if (unlikely(recv_len < 0)) {
+        std::cerr << "Error receiving" << std::endl;
+        exit(4);
+      }
+
+      if (likely(recv_len > 0)) {
+        int processed_bytes = 0;
+        uint8_t* pkt = buf;
+
+        while (processed_bytes < recv_len) {
+          uint16_t pkt_len = enso::get_pkt_len(pkt);
+          uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
+          uint16_t pkt_aligned_len = nb_flits * 64;
+
+          maglev.lookup(pkt);
+
+          pkt += pkt_aligned_len;
+
+          processed_bytes += pkt_aligned_len;
+          ++nb_pkts;
         }
 
-        LogAggregator log_aggregator(regex_filename, nb_streams);
-        int ret = log_aggregator.setup();
-        if (ret) {
-          std::cerr << "Issue setting up log aggregator: \""
-                    << rte_strerror(ret) << "\"" << std::endl;
-          exit(3);
-        }
+        ++nb_batches;
+        recv_bytes += recv_len;
 
-        setup_done = 1;
+#ifdef SEND_BACK
+        uint64_t phys_addr = enso::convert_buf_addr_to_phys(socket_fd, buf);
+        enso::send(socket_fd, (void*)phys_addr, recv_len, 0);
 
-        unsigned char* buf;
-        uint64_t nb_matches = 0;
+        // TODO(sadok): This should be transparent to the app.
+        // Save transmission request so that we can free the buffer once
+        // it's complete.
+        tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
+        tx_pending_requests[tx_pr_tail].length = recv_len;
+        tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+#else
+        free_pkt_buf(socket_fd, recv_len);
+#endif
+      }
 
-        while (keep_running) {
-          int socket_fd;
-          int recv_len =
-              norman::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
+#ifdef SEND_BACK
+      uint32_t nb_tx_completions = enso::get_completions(0);
 
-          if (unlikely(recv_len < 0)) {
-            std::cerr << "Error receiving" << std::endl;
-            exit(4);
-          }
+      // Free data that was already sent.
+      for (uint32_t i = 0; i < nb_tx_completions; ++i) {
+        tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
+        enso::free_pkt_buf(tx_req.socket_fd, tx_req.length);
+        tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+      }
+#endif
+    }
 
-          if (likely(recv_len > 0)) {
-            nb_matches += log_aggregator.lookup(buf, recv_len, socket_fd);
+    // TODO(sadok): it is also common to use the close() syscall to close a
+    // UDP socket.
+    for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
+      enso::print_sock_stats(socket_fd);
+      enso::shutdown(socket_fd, SHUT_RDWR);
+    }
 
-            ++nb_batches;
-            recv_bytes += recv_len;
-
-            norman::free_pkt_buf(socket_fd, recv_len);
-          }
-        }
-
-        std::cout << "Total matches: " << nb_matches << std::endl;
-
-        // TODO(sadok): it is also common to use the close() syscall to close a
-        // UDP socket.
-        for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-          norman::print_sock_stats(socket_fd);
-          norman::shutdown(socket_fd, SHUT_RDWR);
-        }
-
-        delete[] tx_pending_requests;
-      });
+    delete[] tx_pending_requests;
+  });
 
   cpu_set_t cpuset;
   CPU_ZERO(&cpuset);

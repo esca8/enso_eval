@@ -31,8 +31,8 @@ from netexp.helpers import (
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
-from norman.norman_pktgen import NormanPktgen
-from norman.norman_dataplane import NormanDataplane
+from enso.enso_pktgen import EnsoGen
+from enso.enso_dataplane import EnsoDataplane
 
 if sys.version_info < (3, 9, 0):
     raise Exception("Python 3.9 or a more recent version is required.")
@@ -40,14 +40,14 @@ if sys.version_info < (3, 9, 0):
 PKTGEN_HOSTNAME = "mxhost"
 DUT_HOSTNAME = "scotchbuild"
 
-NORMAN_PATH = "/home/sadok/norman"
-NORMAN_EVAL_PATH = "/home/sadok/norman_eval"
+ENSO_PATH = "/home/sadok/enso"
+ENSO_EVAL_PATH = "/home/sadok/enso_eval"
 
-# RUN_NORMAN_ECHO_CMD = f'sudo {NORMAN_PATH}/software/build/echo_event'
-RUN_NORMAN_ECHO_CMD = f"sudo {NORMAN_PATH}/software/build/examples/echo"
-RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD = RUN_NORMAN_ECHO_CMD
-RUN_DPDK_ECHO_CMD = f"sudo {NORMAN_EVAL_PATH}/NormanBaseline/build/bin/server"
-RUN_SETUP_CMD = f"sudo {NORMAN_EVAL_PATH}/setup.sh"
+# RUN_ENSO_ECHO_CMD = f'sudo {ENSO_PATH}/build/software/echo_event'
+RUN_ENSO_ECHO_CMD = f"sudo {ENSO_PATH}/build/software/examples/echo"
+RUN_ENSO_MANY_DSC_QUEUES_ECHO_CMD = RUN_ENSO_ECHO_CMD
+RUN_DPDK_ECHO_CMD = f"sudo {ENSO_EVAL_PATH}/NormanBaseline/build/bin/server"
+RUN_SETUP_CMD = f"sudo {ENSO_EVAL_PATH}/setup.sh"
 
 PCIE_BW_OUT_FILE = "/home/sadok/pcie_out.csv"
 PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
@@ -55,25 +55,25 @@ PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
 L1D_MISS_COMMAND = ""
 L1D_MISS_OUT_FILE = ""
 
-MAGLEV_PATH = f"{NORMAN_EVAL_PATH}/maglev/build_release/bin"
-NORMAN_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/norman_maglev"
+MAGLEV_PATH = f"{ENSO_EVAL_PATH}/maglev/build_release/bin"
+ENSO_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/enso_maglev"
 DPDK_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/dpdk_maglev"
 
-TOOLS_PATH = f"{NORMAN_EVAL_PATH}/tools"
+TOOLS_PATH = f"{ENSO_EVAL_PATH}/tools"
 CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/ddio-bench/change-ddio"
 
-NORMAN_DUT_PCIE_ADDR = "65:00.0"
-NORMAN_DUT_FPGA_ID = "1-12"
+ENSO_DUT_PCIE_ADDR = "65:00.0"
+ENSO_DUT_FPGA_ID = "1-12"
 
 DPDK_MEM_CHANNELS = 4
 DPDK_DUT_PCIE_ADDR = "17:00.1"
 
-# We use Norman Pktgen (at PKTGEN_HOSTNAME) to test both Norman and DPDK.
-PKTGEN_PCIE_ADDR_NORMAN = "0000:65:00.0"  # Pktgen used to test Norman.
+# We use Enso Pktgen (at PKTGEN_HOSTNAME) to test both Enso and DPDK.
+PKTGEN_PCIE_ADDR_ENSO = "0000:65:00.0"  # Pktgen used to test Enso.
 # PKTGEN_PCIE_ADDR_DPDK = "0000:17:00.0"  # Pktgen used to test DPDK.
 PKTGEN_PCIE_ADDR_DPDK = "0000:65:00.0"  # Using same FPGA for both experiments.
 
-PKTGEN_NORMAN_FPGA_ID = "1-12"
+PKTGEN_ENSO_FPGA_ID = "1-12"
 # PKTGEN_DPDK_FPGA_ID = "1-13"
 PKTGEN_DPDK_FPGA_ID = "1-12"  # Using same FPGA for both experiments.
 
@@ -156,7 +156,7 @@ class Dut:
 
     def zero_loss_throughput(
         self,
-        pktgen: NormanPktgen,
+        pktgen: EnsoGen,
         pkt_size: int,
         max_throughput: int = 100_000_000_000,
         precision: int = 100_000_000,
@@ -260,10 +260,10 @@ class NopDut(MultiCoreDut):
         pass
 
 
-class NormanEchoDut(MultiCoreDut):
+class EnsoEchoDut(MultiCoreDut):
     def __init__(
         self,
-        dataplane: NormanDataplane,
+        dataplane: EnsoDataplane,
         pcie_device_addr: str,
         desc_per_pkt: bool = False,
         cpu_clock: int = 0,
@@ -293,9 +293,9 @@ class NormanEchoDut(MultiCoreDut):
             self.dataplane.enable_desc_per_pkt()
 
         if self.many_dsc_queues:
-            cmd = RUN_NORMAN_MANY_DSC_QUEUES_ECHO_CMD
+            cmd = RUN_ENSO_MANY_DSC_QUEUES_ECHO_CMD
         else:
-            cmd = RUN_NORMAN_ECHO_CMD
+            cmd = RUN_ENSO_ECHO_CMD
 
         self.apply_clock_to_cores(nb_cores)
         self.apply_ddio_ways()
@@ -375,10 +375,10 @@ class NormanEchoDut(MultiCoreDut):
         return self.dataplane.host
 
 
-class NormanMaglevDut(NormanEchoDut):
+class EnsoMaglevDut(EnsoEchoDut):
     def __init__(
         self,
-        dataplane: NormanDataplane,
+        dataplane: EnsoDataplane,
         pcie_device_addr: str,
         nb_backends: int,
         **kwargs: Any,
@@ -407,7 +407,7 @@ class NormanMaglevDut(NormanEchoDut):
         for i in range(nb_cores):
             sw = remote_command(
                 self.dataplane.ssh_client,
-                f"{NORMAN_MAGLEV_CMD} -l {i} --proc-type=auto -- "
+                f"{ENSO_MAGLEV_CMD} -l {i} --proc-type=auto -- "
                 f"{i} {queues_per_core} {self.nb_backends}",
                 pty=True,
                 print_command=True,
@@ -619,7 +619,7 @@ class ThroughputExperiment(Experiment):
         iterations: int,
         save_name: Path,
         dut: MultiCoreDut,
-        pktgen: NormanPktgen,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         queues_per_core: list[int],
@@ -732,7 +732,7 @@ class LatencyExperiment(Experiment):
         iterations: int,
         base_save_name: Path,
         dut: MultiCoreDut,
-        pktgen: NormanPktgen,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         queues_per_core: list[int],
@@ -840,7 +840,7 @@ class LatencyExperiment(Experiment):
                     self.pktgen.wait_transmission_done()
                 except RuntimeError as e:
                     # HACK(sadok): Should use proper Exception class.
-                    if e.args[0] != "Error running Norman Pktgen":
+                    if e.args[0] != "Error running Enso Pktgen":
                         raise
                     save_file = False or self.always_save
 
@@ -852,7 +852,7 @@ class LatencyExperiment(Experiment):
                 self.pktgen.rtt_hist = og_rtt_hist
                 # self.pktgen.stats_delay = og_stats_delay
 
-                # Do not save if error occurred in Norman pktgen. This includes
+                # Do not save if error occurred in Enso pktgen. This includes
                 # not receiving all packets back, which indicates that the DUT
                 # cannot keep up with the offered load.
                 if save_file:
@@ -894,7 +894,7 @@ class MeasureDutExperiment(Experiment):
         iterations: int,
         base_save_name: Path,
         dut: MultiCoreDut,
-        pktgen: NormanPktgen,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         queues_per_core: list[int],
@@ -1115,7 +1115,7 @@ nb_cycles = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
 iterations = 10
 
 
-def norman_experiments(
+def enso_experiments(
     data_dir: Path, load_bitstream: bool, lat: bool
 ) -> list[Experiment]:
     skip_config = not load_bitstream
@@ -1123,10 +1123,10 @@ def norman_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    dut_dp = NormanDataplane(
-        NORMAN_DUT_FPGA_ID,
+    dut_dp = EnsoDataplane(
+        ENSO_DUT_FPGA_ID,
         DUT_HOSTNAME,
-        NORMAN_PATH,
+        ENSO_PATH,
         verbose=True,
         log_file=dut_log_file,
         load_bitstream=load_bitstream,
@@ -1134,22 +1134,22 @@ def norman_experiments(
         latency_opt=lat,
     )
     dut_dp.get_stats()
-    pktgen_dp = NormanDataplane(
-        PKTGEN_NORMAN_FPGA_ID,
+    pktgen_dp = EnsoDataplane(
+        PKTGEN_ENSO_FPGA_ID,
         PKTGEN_HOSTNAME,
-        NORMAN_PATH,
+        ENSO_PATH,
         verbose=True,
         log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
         skip_config=skip_config,
     )
 
-    pktgen = NormanPktgen(
+    pktgen = EnsoGen(
         pktgen_dp,
         multicore=True,
         verbose=True,
         check_tx_rate=True,
-        pcie_addr=PKTGEN_PCIE_ADDR_NORMAN,
+        pcie_addr=PKTGEN_PCIE_ADDR_ENSO,
         log_file=pktgen_log_file,
     )
 
@@ -1169,12 +1169,10 @@ def norman_experiments(
         PcieBwExperiment | ThroughputExperiment | LatencyExperiment
     ] = [
         PcieBwExperiment(
-            "Norman PCIe bandwidth",
+            "Enso PCIe bandwidth",
             iterations=1,
-            base_save_name=data_dir / Path(f"norman{lat_prefix}_pcie_bw.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            base_save_name=data_dir / Path(f"enso{lat_prefix}_pcie_bw.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1, 2, 4, 8],
@@ -1184,12 +1182,10 @@ def norman_experiments(
             target_duration=30,
         ),
         ThroughputExperiment(
-            "Norman throughput vs. cores",
+            "Enso throughput vs. cores",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
@@ -1200,11 +1196,11 @@ def norman_experiments(
             precision=100_000_000,
         ),
         # ThroughputExperiment(
-        #     "Norman throughput vs. cycles",
+        #     "Enso throughput vs. cycles",
         #     iterations=iterations,
-        #     save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-        #     dut=NormanEchoDut(
-        #         dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
+        #     save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+        #     dut=EnsoEchoDut(
+        #         dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
         #     ),
         #     pktgen=pktgen,
         #     pkt_sizes=[64, 1518],
@@ -1216,12 +1212,10 @@ def norman_experiments(
         #     precision=100_000_000,
         # ),
         ThroughputExperiment(
-            "Norman throughput vs. pkt queues",
+            "Enso throughput vs. pkt queues",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1232,12 +1226,10 @@ def norman_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Norman throughput vs. pkt queues (2 cores)",
+            "Enso throughput vs. pkt queues (2 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[2],
@@ -1248,12 +1240,10 @@ def norman_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Norman throughput vs. pkt queues (4 cores)",
+            "Enso throughput vs. pkt queues (4 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[4],
@@ -1264,12 +1254,10 @@ def norman_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Norman throughput vs. pkt queues (8 cores)",
+            "Enso throughput vs. pkt queues (8 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[8],
@@ -1280,12 +1268,10 @@ def norman_experiments(
             precision=100_000_000,
         ),
         LatencyExperiment(
-            "Norman RTT vs. load",
+            "Enso RTT vs. load",
             iterations=1,
-            base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64, 128, 256, 512, 1024, 1518],
             nb_cores=[1],
@@ -1295,12 +1281,10 @@ def norman_experiments(
             always_save=True,
         ),
         LatencyExperiment(  # HACK
-            "Norman RTT vs. load LAT",
+            "Enso RTT vs. load LAT",
             iterations=1,
-            base_save_name=data_dir / Path(f"norman{lat_prefix}_hist.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=[64, 1518],
             nb_cores=[1],
@@ -1310,14 +1294,14 @@ def norman_experiments(
             always_save=True,
         ),
         LatencyExperiment(
-            "Norman (desc per pkt) RTT vs. load",
+            "Enso (desc per pkt) RTT vs. load",
             iterations=1,
             base_save_name=(
-                data_dir / Path(f"norman{lat_prefix}_desc_per_pkt_hist.csv")
+                data_dir / Path(f"enso{lat_prefix}_desc_per_pkt_hist.csv")
             ),
-            dut=NormanEchoDut(
+            dut=EnsoEchoDut(
                 dut_dp,
-                NORMAN_DUT_PCIE_ADDR,
+                ENSO_DUT_PCIE_ADDR,
                 desc_per_pkt=True,
                 log_file=dut_log_file,
             ),
@@ -1330,17 +1314,15 @@ def norman_experiments(
             always_save=True,
         ),
         ThroughputExperiment(
-            "Norman Maglev throughput (1000, 1048576)",
+            "Enso Maglev throughput (1000, 1048576)",
             iterations=iterations,
             save_name=(
                 data_dir
-                / Path(
-                    f"norman{lat_prefix}_maglev_throughput_1000_1048576.csv"
-                )
+                / Path(f"enso{lat_prefix}_maglev_throughput_1000_1048576.csv")
             ),
-            dut=NormanMaglevDut(
+            dut=EnsoMaglevDut(
                 dut_dp,
-                NORMAN_DUT_PCIE_ADDR,
+                ENSO_DUT_PCIE_ADDR,
                 nb_backends=1000,
                 log_file=dut_log_file,
             ),
@@ -1355,15 +1337,15 @@ def norman_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            "Norman Maglev throughput (1000, 16)",
+            "Enso Maglev throughput (1000, 16)",
             iterations=iterations,
             save_name=(
                 data_dir
-                / Path(f"norman{lat_prefix}_maglev_throughput_1000_16.csv")
+                / Path(f"enso{lat_prefix}_maglev_throughput_1000_16.csv")
             ),
-            dut=NormanMaglevDut(
+            dut=EnsoMaglevDut(
                 dut_dp,
-                NORMAN_DUT_PCIE_ADDR,
+                ENSO_DUT_PCIE_ADDR,
                 nb_backends=1000,
                 log_file=dut_log_file,
             ),
@@ -1378,12 +1360,10 @@ def norman_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
         ThroughputExperiment(
-            "Norman throughput vs. clock frequency",
+            "Enso throughput vs. clock frequency",
             iterations=iterations,
-            save_name=data_dir / Path(f"norman{lat_prefix}_throughput.csv"),
-            dut=NormanEchoDut(
-                dut_dp, NORMAN_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
+            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1398,13 +1378,13 @@ def norman_experiments(
     if not lat:
         experiments.append(
             ThroughputExperiment(
-                "Norman (many dsc queues) throughput vs. pkt queues",
+                "Enso (many dsc queues) throughput vs. pkt queues",
                 iterations=iterations,
                 save_name=(
-                    data_dir / Path("norman_mult_dsc_queue_throughput.csv")
+                    data_dir / Path("enso_mult_dsc_queue_throughput.csv")
                 ),
-                dut=NormanEchoDut(
-                    dut_dp, NORMAN_DUT_PCIE_ADDR, many_dsc_queues=True
+                dut=EnsoEchoDut(
+                    dut_dp, ENSO_DUT_PCIE_ADDR, many_dsc_queues=True
                 ),
                 pktgen=pktgen,
                 pkt_sizes=[64],
@@ -1428,10 +1408,10 @@ def dpdk_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    pktgen_dp = NormanDataplane(
+    pktgen_dp = EnsoDataplane(
         PKTGEN_DPDK_FPGA_ID,
         PKTGEN_HOSTNAME,
-        NORMAN_PATH,
+        ENSO_PATH,
         verbose=True,
         log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
@@ -1442,7 +1422,7 @@ def dpdk_experiments(
     # sure that we are being generous to DPDK.
     nb_dst = 1024
 
-    pktgen = NormanPktgen(
+    pktgen = EnsoGen(
         pktgen_dp,
         multicore=True,
         verbose=True,
@@ -1609,13 +1589,13 @@ def dpdk_experiments(
 @click.option(
     "--dpdk",
     type=click.Choice(["e810"], case_sensitive=False),
-    help="Run experiments for DPDK instead of Norman.",
+    help="Run experiments for DPDK instead of Enso.",
 )
 @click.option(
     "--lat/--tpt",
     default=False,
     show_default=True,
-    help="Throughput/Latency optimized (for Norman only)",
+    help="Throughput/Latency optimized (for Enso only)",
 )
 @click.option(
     "--filter",
@@ -1629,7 +1609,7 @@ def main(data_dir, load_bitstream, dpdk, lat, filter):
     if dpdk is not None:
         experiments = dpdk_experiments(data_dir, load_bitstream, dpdk)
     else:
-        experiments = norman_experiments(data_dir, load_bitstream, lat)
+        experiments = enso_experiments(data_dir, load_bitstream, lat)
 
     exp_tracker = ExperimentTracker()
 

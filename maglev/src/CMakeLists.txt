@@ -11,8 +11,8 @@ link_libraries(${dpdk_LIBRARIES})
 # Includes
 include_directories(.)
 
-# Norman must be installed for this to work.
-link_libraries("norman")
+# Enso must be installed for this to work.
+link_libraries("enso")
 
 link_libraries(pthread)
 
@@ -22,8 +22,8 @@ add_executable(
 )
 
 add_executable(
-    norman_maglev
-    norman_maglev.cpp
+    enso_maglev
+    enso_maglev.cpp
 )
 
 add_executable(

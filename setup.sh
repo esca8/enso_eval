@@ -38,7 +38,7 @@ cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 
-# Norman baseline.
+# Enso baseline.
 cd $SCRIPT_DIR/NormanBaseline
 sudo rm -rf build
 mkdir -p build

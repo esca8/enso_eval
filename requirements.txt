@@ -1,7 +1,7 @@
 click
 matplotlib
 netexp
-enso-dp
+enso-nic
 numpy
 pandas
 paramiko

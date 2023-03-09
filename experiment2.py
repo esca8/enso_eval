@@ -32,7 +32,7 @@ from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
 from enso.enso_pktgen import EnsoGen
-from enso.enso_dataplane import EnsoDataplane
+from enso.enso_nic import EnsoNic
 
 if sys.version_info < (3, 9, 0):
     raise Exception("Python 3.9 or a more recent version is required.")
@@ -263,7 +263,7 @@ class NopDut(MultiCoreDut):
 class EnsoEchoDut(MultiCoreDut):
     def __init__(
         self,
-        dataplane: EnsoDataplane,
+        nic: EnsoNic,
         pcie_device_addr: str,
         desc_per_pkt: bool = False,
         cpu_clock: int = 0,
@@ -274,7 +274,7 @@ class EnsoEchoDut(MultiCoreDut):
     ) -> None:
         super().__init__(cpu_clock, pcie_device_addr, **kwargs)
 
-        self.dataplane = dataplane
+        self.nic = nic
         self.desc_per_pkt = desc_per_pkt
         self.port = port
         self.many_dsc_queues = many_dsc_queues
@@ -290,7 +290,7 @@ class EnsoEchoDut(MultiCoreDut):
             raise RuntimeError("Program already running")
 
         if self.desc_per_pkt:
-            self.dataplane.enable_desc_per_pkt()
+            self.nic.enable_desc_per_pkt()
 
         if self.many_dsc_queues:
             cmd = RUN_ENSO_MANY_DSC_QUEUES_ECHO_CMD
@@ -302,7 +302,7 @@ class EnsoEchoDut(MultiCoreDut):
 
         for i in range(nb_cores):
             sw = remote_command(
-                self.dataplane.ssh_client,
+                self.nic.ssh_client,
                 f"{cmd} {i} {self.port} {queues_per_core} {nb_cycles}",
                 pty=True,
                 print_command=True,
@@ -355,11 +355,11 @@ class EnsoEchoDut(MultiCoreDut):
 
         # Set clocks back to maximum.
         set_remote_host_clock(
-            self.dataplane.ssh_client, 0, list(range(self.running_nb_cores))
+            self.nic.ssh_client, 0, list(range(self.running_nb_cores))
         )
 
         if self.desc_per_pkt:
-            self.dataplane.disable_desc_per_pkt()
+            self.nic.disable_desc_per_pkt()
 
         self.sw_instances = []
 
@@ -369,21 +369,21 @@ class EnsoEchoDut(MultiCoreDut):
         pass
 
     def get_ssh_client(self) -> paramiko.SSHClient:
-        return self.dataplane.ssh_client
+        return self.nic.ssh_client
 
     def get_hostname(self) -> str:
-        return self.dataplane.host
+        return self.nic.host
 
 
 class EnsoMaglevDut(EnsoEchoDut):
     def __init__(
         self,
-        dataplane: EnsoDataplane,
+        nic: EnsoNic,
         pcie_device_addr: str,
         nb_backends: int,
         **kwargs: Any,
     ) -> None:
-        super().__init__(dataplane, pcie_device_addr, **kwargs)
+        super().__init__(nic, pcie_device_addr, **kwargs)
 
         self.nb_backends = nb_backends
 
@@ -398,7 +398,7 @@ class EnsoMaglevDut(EnsoEchoDut):
             raise RuntimeError("Program already running")
 
         # Maglev relies on hashing flows to cores.
-        self.dataplane.fallback_queues = queues_per_core * nb_cores
+        self.nic.fallback_queues = queues_per_core * nb_cores
 
         self.apply_clock_to_cores(nb_cores)
 
@@ -406,7 +406,7 @@ class EnsoMaglevDut(EnsoEchoDut):
         # processes.
         for i in range(nb_cores):
             sw = remote_command(
-                self.dataplane.ssh_client,
+                self.nic.ssh_client,
                 f"{ENSO_MAGLEV_CMD} -l {i} --proc-type=auto -- "
                 f"{i} {queues_per_core} {self.nb_backends}",
                 pty=True,
@@ -430,7 +430,7 @@ class EnsoMaglevDut(EnsoEchoDut):
 
         # Set clocks back to maximum.
         set_remote_host_clock(
-            self.dataplane.ssh_client, 0, list(range(self.running_nb_cores))
+            self.nic.ssh_client, 0, list(range(self.running_nb_cores))
         )
 
         self.sw_instances = []
@@ -870,7 +870,7 @@ class LatencyExperiment(Experiment):
                         f"{save_file_name}"
                     )
                     download_file(
-                        self.pktgen.dataplane.host,
+                        self.pktgen.nic.host,
                         self.pktgen.hist_file,
                         save_file_name,
                     )
@@ -1123,7 +1123,7 @@ def enso_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    dut_dp = EnsoDataplane(
+    dut_dp = EnsoNic(
         ENSO_DUT_FPGA_ID,
         DUT_HOSTNAME,
         ENSO_PATH,
@@ -1134,7 +1134,7 @@ def enso_experiments(
         latency_opt=lat,
     )
     dut_dp.get_stats()
-    pktgen_dp = EnsoDataplane(
+    pktgen_dp = EnsoNic(
         PKTGEN_ENSO_FPGA_ID,
         PKTGEN_HOSTNAME,
         ENSO_PATH,
@@ -1408,7 +1408,7 @@ def dpdk_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    pktgen_dp = EnsoDataplane(
+    pktgen_dp = EnsoNic(
         PKTGEN_DPDK_FPGA_ID,
         PKTGEN_HOSTNAME,
         ENSO_PATH,

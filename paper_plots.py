@@ -1231,7 +1231,6 @@ def _generic_plot_rtt_vs_load(
 
 
 def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
-    enso_lat_opt_prefix = "enso_lat"
     if lat_opt:
         fig_name = "rtt_vs_load_lat_opt"
         enso_prefix = "enso_lat"
@@ -1298,31 +1297,6 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
             "nb_cores": "1",
         },
         "enso_1518": {
-            "pkt_size": "1518",
-            "queues_per_core": "4",
-            "nb_cores": "1",
-        },
-    }
-
-    enso_lat_opt_configs = {
-        "enso_lat_opt_64": (
-            f"{SYSTEM_NAME_SHORT} (Pref.) 64B",
-            f"{enso_lat_opt_prefix}_hist.csv",
-            f"{enso_lat_opt_prefix}_hist-64_1_4_3100000_{{load}}.csv",
-        ),
-        "enso_lat_opt_1518": (
-            f"{SYSTEM_NAME_SHORT} (Pref.) 1518B",
-            f"{enso_lat_opt_prefix}_hist.csv",
-            f"{enso_lat_opt_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
-        ),
-    }
-    enso_lat_opt_data_filter = {
-        "enso_lat_opt_64": {
-            "pkt_size": "64",
-            "queues_per_core": "4",
-            "nb_cores": "1",
-        },
-        "enso_lat_opt_1518": {
             "pkt_size": "1518",
             "queues_per_core": "4",
             "nb_cores": "1",
@@ -1432,7 +1406,6 @@ def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
             data_dir,
             config,
             (enso_data_filter | e810_data_filter),
-            # ax, data_dir, config, (enso_data_filter | enso_lat_opt_data_filter | e810_data_filter),
             plot_p50=True,
             plot_p99=True,
         )

@@ -2,7 +2,6 @@
 
 import csv
 import os
-import re
 import sys
 from math import sqrt
 
@@ -13,7 +12,6 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import pubplot as pb
 
 from pubplot import Document
 from pubplot.document_classes import usenix
@@ -81,8 +79,8 @@ for k, v in style.items():
 def read_goodput_file(file_name):
     goodputs = []
     with open(file_name) as f:
-        for l in f.readlines():
-            l_split = l.split(" ")
+        for ln in f.readlines():
+            l_split = ln.split(" ")
             if len(l_split) != 3:
                 continue
             goodputs.append(float(l_split[1]))

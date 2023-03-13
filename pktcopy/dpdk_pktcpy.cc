@@ -3,7 +3,6 @@
  */
 
 #include <getopt.h>
-#include <iostream>
 #include <inttypes.h>
 #include <rte_common.h>
 #include <rte_cycles.h>
@@ -22,6 +21,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+
+#include <iostream>
 
 // DPDK typedefs
 #define RX_RING_SIZE 4096
@@ -220,8 +221,8 @@ static int lcore_work(void* arg) {
       rx_stats[q_offset] += nb_rx;
 
       for (uint16_t i = 0; i < nb_rx; ++i) {
-        struct rte_ether_hdr *l2_hdr = (
-          rte_pktmbuf_mtod(bufs[i], struct rte_ether_hdr *));
+        struct rte_ether_hdr* l2_hdr =
+            (rte_pktmbuf_mtod(bufs[i], struct rte_ether_hdr*));
 
         // Swap src/dst MAC fields
         auto original_src_mac = l2_hdr->s_addr;
@@ -329,7 +330,7 @@ int main(int argc, char* argv[]) {
     rte_eal_remote_launch(lcore_work, (void*)queue, lcore_id);
     queue += q_per_core;
   }
-  lcore_work((void *) 0);
+  lcore_work((void*)0);
   rte_eal_mp_wait_lcore();
 
   struct rte_eth_stats stats;
@@ -348,11 +349,12 @@ int main(int argc, char* argv[]) {
 
   printf("\n==== Extended Statistics ====\n");
   int num_xstats = rte_eth_xstats_get(port_id, NULL, 0);
-  struct rte_eth_xstat *xstats = new struct rte_eth_xstat[num_xstats];
+  struct rte_eth_xstat* xstats = new struct rte_eth_xstat[num_xstats];
   if (rte_eth_xstats_get(port_id, xstats, num_xstats) != num_xstats) {
     printf("Cannot get xstats\n");
   }
-  struct rte_eth_xstat_name *xstats_names = new struct rte_eth_xstat_name[num_xstats];
+  struct rte_eth_xstat_name* xstats_names =
+      new struct rte_eth_xstat_name[num_xstats];
   if (rte_eth_xstats_get_names(port_id, xstats_names, num_xstats) !=
       num_xstats) {
     printf("Cannot get xstats\n");

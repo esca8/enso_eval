@@ -31,7 +31,7 @@ from netexp.helpers import (
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
-from enso.enso_pktgen import EnsoGen
+from enso.ensogen import EnsoGen
 from enso.enso_nic import EnsoNic
 
 if sys.version_info < (3, 9, 0):
@@ -1123,21 +1123,21 @@ def enso_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    dut_dp = EnsoNic(
+    dut_nic = EnsoNic(
         ENSO_DUT_FPGA_ID,
-        DUT_HOSTNAME,
         ENSO_PATH,
+        host_name=DUT_HOSTNAME,
         verbose=True,
         log_file=dut_log_file,
         load_bitstream=load_bitstream,
         skip_config=skip_config,
         latency_opt=lat,
     )
-    dut_dp.get_stats()
-    pktgen_dp = EnsoNic(
+    dut_nic.get_stats()
+    pktgen_nic = EnsoNic(
         PKTGEN_ENSO_FPGA_ID,
-        PKTGEN_HOSTNAME,
         ENSO_PATH,
+        host_name=PKTGEN_HOSTNAME,
         verbose=True,
         log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
@@ -1145,7 +1145,7 @@ def enso_experiments(
     )
 
     pktgen = EnsoGen(
-        pktgen_dp,
+        pktgen_nic,
         multicore=True,
         verbose=True,
         check_tx_rate=True,
@@ -1172,7 +1172,9 @@ def enso_experiments(
             "Enso PCIe bandwidth",
             iterations=1,
             base_save_name=data_dir / Path(f"enso{lat_prefix}_pcie_bw.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1, 2, 4, 8],
@@ -1185,7 +1187,9 @@ def enso_experiments(
             "Enso throughput vs. cores",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
@@ -1200,7 +1204,7 @@ def enso_experiments(
         #     iterations=iterations,
         #     save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
         #     dut=EnsoEchoDut(
-        #         dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+        #         dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
         #     ),
         #     pktgen=pktgen,
         #     pkt_sizes=[64, 1518],
@@ -1215,7 +1219,9 @@ def enso_experiments(
             "Enso throughput vs. pkt queues",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1229,7 +1235,9 @@ def enso_experiments(
             "Enso throughput vs. pkt queues (2 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[2],
@@ -1243,7 +1251,9 @@ def enso_experiments(
             "Enso throughput vs. pkt queues (4 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[4],
@@ -1257,7 +1267,9 @@ def enso_experiments(
             "Enso throughput vs. pkt queues (8 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[8],
@@ -1271,7 +1283,9 @@ def enso_experiments(
             "Enso RTT vs. load",
             iterations=1,
             base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64, 128, 256, 512, 1024, 1518],
             nb_cores=[1],
@@ -1284,7 +1298,9 @@ def enso_experiments(
             "Enso RTT vs. load LAT",
             iterations=1,
             base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=[64, 1518],
             nb_cores=[1],
@@ -1300,7 +1316,7 @@ def enso_experiments(
                 data_dir / Path(f"enso{lat_prefix}_desc_per_pkt_hist.csv")
             ),
             dut=EnsoEchoDut(
-                dut_dp,
+                dut_nic,
                 ENSO_DUT_PCIE_ADDR,
                 desc_per_pkt=True,
                 log_file=dut_log_file,
@@ -1321,7 +1337,7 @@ def enso_experiments(
                 / Path(f"enso{lat_prefix}_maglev_throughput_1000_1048576.csv")
             ),
             dut=EnsoMaglevDut(
-                dut_dp,
+                dut_nic,
                 ENSO_DUT_PCIE_ADDR,
                 nb_backends=1000,
                 log_file=dut_log_file,
@@ -1344,7 +1360,7 @@ def enso_experiments(
                 / Path(f"enso{lat_prefix}_maglev_throughput_1000_16.csv")
             ),
             dut=EnsoMaglevDut(
-                dut_dp,
+                dut_nic,
                 ENSO_DUT_PCIE_ADDR,
                 nb_backends=1000,
                 log_file=dut_log_file,
@@ -1363,7 +1379,9 @@ def enso_experiments(
             "Enso throughput vs. clock frequency",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-            dut=EnsoEchoDut(dut_dp, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file),
+            dut=EnsoEchoDut(
+                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
+            ),
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1],
@@ -1384,7 +1402,7 @@ def enso_experiments(
                     data_dir / Path("enso_mult_dsc_queue_throughput.csv")
                 ),
                 dut=EnsoEchoDut(
-                    dut_dp, ENSO_DUT_PCIE_ADDR, many_dsc_queues=True
+                    dut_nic, ENSO_DUT_PCIE_ADDR, many_dsc_queues=True
                 ),
                 pktgen=pktgen,
                 pkt_sizes=[64],
@@ -1408,10 +1426,10 @@ def dpdk_experiments(
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    pktgen_dp = EnsoNic(
+    pktgen_nic = EnsoNic(
         PKTGEN_DPDK_FPGA_ID,
-        PKTGEN_HOSTNAME,
         ENSO_PATH,
+        host_name=PKTGEN_HOSTNAME,
         verbose=True,
         log_file=pktgen_log_file,
         load_bitstream=load_bitstream,
@@ -1423,7 +1441,7 @@ def dpdk_experiments(
     nb_dst = 1024
 
     pktgen = EnsoGen(
-        pktgen_dp,
+        pktgen_nic,
         multicore=True,
         verbose=True,
         check_tx_rate=True,

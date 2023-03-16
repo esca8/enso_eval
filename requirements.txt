@@ -1,6 +1,6 @@
 click
 matplotlib
-netexp
+netexp==0.1.13
 enso-nic
 numpy
 pandas

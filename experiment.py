@@ -1165,9 +1165,7 @@ def enso_experiments(
 
     lat_prefix = "_lat" if lat else ""
 
-    experiments: list[
-        PcieBwExperiment | ThroughputExperiment | LatencyExperiment
-    ] = [
+    experiments: list[Experiment] = [
         PcieBwExperiment(
             "Enso PCIe bandwidth",
             iterations=1,
@@ -1459,9 +1457,7 @@ def dpdk_experiments(
     ssh_client.close()
     del ssh_client
 
-    experiments: list[
-        PcieBwExperiment | ThroughputExperiment | LatencyExperiment
-    ] = [
+    experiments: list[Experiment] = [
         PcieBwExperiment(
             "DPDK PCIe bandwidth",
             iterations=1,

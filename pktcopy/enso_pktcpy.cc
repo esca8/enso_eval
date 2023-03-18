@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
     uint32_t tx_pr_head = 0;
     uint32_t tx_pr_tail = 0;
     tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
+        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
     int cpu_id = sched_getcpu();  // Wait a bit, then get CPU id
@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
         // it's complete.
         tx_pending_requests[tx_pr_tail].length = recv_len;
         tx_pending_requests[tx_pr_tail].alloc_idx = tx_alloc_rr_idx;
-        tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+        tx_pr_tail = (tx_pr_tail + 1) % (enso::kMaxPendingTxRequests + 1);
 
         tx_alloc_rr_idx =
             ((tx_alloc_rr_idx + 1) % TXPacketQueueManager::kNumAllocators);
@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
       for (uint32_t i = 0; i < nb_tx_completions; ++i) {
         tx_manager.deallocate(tx_pending_requests[tx_pr_head].alloc_idx,
                               tx_pending_requests[tx_pr_head].length);
-        tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+        tx_pr_head = (tx_pr_head + 1) % (enso::kMaxPendingTxRequests + 1);
       }
     }
 

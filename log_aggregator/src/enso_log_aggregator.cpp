@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
                                            &nb_batches, &nb_pkts, &nb_streams,
                                            &regex_filename] {
     tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
+        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
 

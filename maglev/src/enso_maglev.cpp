@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, Carnegie Mellon University
+ * Copyright (c) 2023, Carnegie Mellon University
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted (subject to the limitations in the disclaimer
@@ -30,47 +30,103 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <arpa/inet.h>
 #include <enso/consts.h>
 #include <enso/helpers.h>
-#include <enso/socket.h>
+#include <enso/pipe.h>
+#include <immintrin.h>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ip.h>
-#include <sched.h>
 #include <x86intrin.h>
 
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "maglev.hpp"
 
-#define SEND_BACK
+static volatile bool keep_running = true;
+static volatile bool setup_done = false;
 
-typedef struct {
-  int socket_fd;
-  size_t length;
-} tx_pending_request_t;
+void int_handler([[maybe_unused]] int signal) { keep_running = 0; }
 
-#define BUF_LEN 10000000
+void run_maglev(uint32_t nb_queues, uint32_t core_id, uint32_t nb_backends,
+                enso::stats_t* stats) {
+  std::this_thread::sleep_for(std::chrono::seconds(1));
 
-static volatile int keep_running = 1;
-static volatile int setup_done = 0;
+  std::cout << "Running on core " << sched_getcpu() << std::endl;
 
-void int_handler(int signal __attribute__((unused))) { keep_running = 0; }
+  using enso::Device;
+  using enso::RxTxPipe;
 
-int main(int argc, char** argv) {
-  int result;
-  uint64_t recv_bytes = 0;
-  uint64_t nb_batches = 0;
-  uint64_t nb_pkts = 0;
+  std::unique_ptr<Device> dev = Device::Create(nb_queues, core_id);
+  std::vector<RxTxPipe*> pipes;
 
+  if (!dev) {
+    std::cerr << "Problem creating device" << std::endl;
+    exit(1);
+  }
+
+  for (uint32_t i = 0; i < nb_queues; ++i) {
+    RxTxPipe* pipe = dev->AllocateRxTxPipe();
+    if (!pipe) {
+      std::cerr << "Problem creating RX/TX pipe" << std::endl;
+      exit(2);
+    }
+
+    pipes.push_back(pipe);
+  }
+
+  std::vector<uint32_t> backend_ips;
+  uint32_t init_ip = RTE_IPV4(10, 0, 0, 1);
+
+  for (uint32_t i = 0; i < nb_backends; ++i) {
+    backend_ips.push_back(init_ip + i);
+  }
+
+  Maglev maglev(backend_ips);
+  int ret = maglev.setup();
+  if (ret) {
+    std::cerr << "Issue setting up maglev: \"" << rte_strerror(ret) << "\""
+              << std::endl;
+    exit(3);
+  }
+
+  setup_done = true;
+
+  while (keep_running) {
+    for (auto& pipe : pipes) {
+      auto batch = pipe->PeekPkts();
+
+      if (unlikely(batch.kAvailableBytes == 0)) {
+        continue;
+      }
+
+      for (auto pkt : batch) {
+        maglev.lookup(pkt);
+        ++(stats->nb_pkts);
+      }
+      uint32_t batch_length = batch.processed_bytes();
+      pipe->ConfirmBytes(batch_length);
+
+      stats->recv_bytes += batch_length;
+      ++(stats->nb_batches);
+
+      pipe->SendAndFree(batch_length);
+    }
+  }
+}
+
+int main(int argc, char* argv[]) {
   int ret = rte_eal_init(argc, argv);
   if (ret < 0) {
     rte_exit(EXIT_FAILURE, "Error with EAL initialization\n");
@@ -80,162 +136,41 @@ int main(int argc, char** argv) {
   argv += ret;
 
   if (argc != 4) {
-    std::cerr << "Usage: " << argv[0] << " core nb_queues nb_backends"
+    std::cerr << "Usage: " << argv[0] << " NB_CORES NB_QUEUES NB_BACKENDS"
+              << std::endl
               << std::endl;
+    std::cerr << "NB_CORES: Number of cores to use." << std::endl;
+    std::cerr << "NB_QUEUES: Number of queues per core." << std::endl;
+    std::cerr << "NB_BACKENDS: Number of backends." << std::endl;
     return 1;
   }
 
-  int core_id = atoi(argv[1]);
-  int nb_queues = atoi(argv[2]);
+  uint32_t nb_cores = atoi(argv[1]);
+  uint32_t nb_queues = atoi(argv[2]);
   uint32_t nb_backends = atoi(argv[3]);
-
-  uint32_t addr_offset = core_id * nb_queues;
 
   signal(SIGINT, int_handler);
 
-  std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
-                                           &nb_batches, &nb_pkts,
-                                           &nb_backends] {
-    uint32_t tx_pr_head = 0;
-    uint32_t tx_pr_tail = 0;
-    tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
+  std::vector<std::thread> threads;
+  std::vector<enso::stats_t> thread_stats(nb_cores);
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
-
-    for (int i = 0; i < nb_queues; ++i) {
-      // TODO(sadok) can we make this a valid file descriptor?
-      std::cout << "Creating queue " << i << std::endl;
-      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
-
-      if (socket_fd == -1) {
-        std::cerr << "Problem creating socket (" << errno
-                  << "): " << strerror(errno) << std::endl;
-        exit(2);
-      }
-
-      std::cout << "Done creating queue " << i << std::endl;
+  for (uint32_t core_id = 0; core_id < nb_cores; ++core_id) {
+    threads.emplace_back(run_maglev, nb_queues, core_id, nb_backends,
+                         &(thread_stats[core_id]));
+    if (enso::set_core_id(threads.back(), core_id)) {
+      std::cerr << "Error setting CPU affinity" << std::endl;
+      return 6;
     }
-    std::vector<uint32_t> backend_ips;
-    uint32_t init_ip = RTE_IPV4(10, 0, 0, 1);
-    for (uint32_t i = 0; i < nb_backends; ++i) {
-      backend_ips.push_back(init_ip + i);
-    }
-    Maglev maglev(backend_ips);
-    int ret = maglev.setup();
-    if (ret) {
-      std::cerr << "Issue setting up maglev: \"" << rte_strerror(ret) << "\""
-                << std::endl;
-      exit(3);
-    }
-
-    setup_done = 1;
-
-    unsigned char* buf;
-
-    while (keep_running) {
-      int socket_fd;
-      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
-
-      if (unlikely(recv_len < 0)) {
-        std::cerr << "Error receiving" << std::endl;
-        exit(4);
-      }
-
-      if (likely(recv_len > 0)) {
-        int processed_bytes = 0;
-        uint8_t* pkt = buf;
-
-        while (processed_bytes < recv_len) {
-          uint16_t pkt_len = enso::get_pkt_len(pkt);
-          uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
-          uint16_t pkt_aligned_len = nb_flits * 64;
-
-          maglev.lookup(pkt);
-
-          pkt += pkt_aligned_len;
-
-          processed_bytes += pkt_aligned_len;
-          ++nb_pkts;
-        }
-
-        ++nb_batches;
-        recv_bytes += recv_len;
-
-#ifdef SEND_BACK
-        uint64_t phys_addr = enso::convert_buf_addr_to_phys(socket_fd, buf);
-        enso::send(socket_fd, phys_addr, recv_len, 0);
-
-        // TODO(sadok): This should be transparent to the app.
-        // Save transmission request so that we can free the buffer once
-        // it's complete.
-        tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
-        tx_pending_requests[tx_pr_tail].length = recv_len;
-        tx_pr_tail = (tx_pr_tail + 1) % (enso::kMaxPendingTxRequests + 1);
-#else
-        free_enso_pipe(socket_fd, recv_len);
-#endif
-      }
-
-#ifdef SEND_BACK
-      uint32_t nb_tx_completions = enso::get_completions(0);
-
-      // Free data that was already sent.
-      for (uint32_t i = 0; i < nb_tx_completions; ++i) {
-        tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
-        enso::free_enso_pipe(tx_req.socket_fd, tx_req.length);
-        tx_pr_head = (tx_pr_head + 1) % (enso::kMaxPendingTxRequests + 1);
-      }
-#endif
-    }
-
-    // TODO(sadok): it is also common to use the close() syscall to close a
-    // UDP socket.
-    for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-      enso::print_sock_stats(socket_fd);
-      enso::shutdown(socket_fd, SHUT_RDWR);
-    }
-
-    delete[] tx_pending_requests;
-  });
-
-  cpu_set_t cpuset;
-  CPU_ZERO(&cpuset);
-  CPU_SET(core_id, &cpuset);
-  result = pthread_setaffinity_np(socket_thread.native_handle(), sizeof(cpuset),
-                                  &cpuset);
-  if (result < 0) {
-    std::cerr << "Error setting CPU affinity" << std::endl;
-    return 6;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 
-  while (!setup_done) continue;
+  while (!setup_done) continue;  // Wait for setup to be done.
 
-  std::cout << "Starting..." << std::endl;
+  enso::show_stats(thread_stats, &keep_running);
 
-  while (keep_running) {
-    uint64_t recv_bytes_before = recv_bytes;
-    uint64_t nb_batches_before = nb_batches;
-
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    uint64_t delta_bytes = recv_bytes - recv_bytes_before;
-    uint64_t delta_batches = nb_batches - nb_batches_before;
-    std::cout << std::dec << delta_bytes * 8. / 1e6 << " Mbps  " << recv_bytes
-              << " bytes  " << nb_batches << " batches  " << nb_pkts
-              << " packets";
-
-    if (delta_batches > 0) {
-      std::cout << "  " << delta_bytes / delta_batches << " bytes/batch";
-    }
-    std::cout << std::endl;
+  for (auto& thread : threads) {
+    thread.join();
   }
-
-  std::cout << "Waiting for threads" << std::endl;
-
-  socket_thread.join();
 
   return 0;
 }

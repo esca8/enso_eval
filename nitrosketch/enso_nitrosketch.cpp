@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
             tx_pending_requests[tx_pr_tail].length = recv_len;
             tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
 #else
-            free_pkt_buf(socket_fd, recv_len);
+            free_enso_pipe(socket_fd, recv_len);
 #endif
           }
 
@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
           // Free data that was already sent.
           for (uint32_t i = 0; i < nb_tx_completions; ++i) {
             tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
-            enso::free_pkt_buf(tx_req.socket_fd, tx_req.length);
+            enso::free_enso_pipe(tx_req.socket_fd, tx_req.length);
             tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
           }
 #endif

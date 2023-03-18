@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
 
         ++nb_batches;
         recv_bytes += recv_len;
-        enso::free_pkt_buf(socket_fd, recv_len);
+        enso::free_enso_pipe(socket_fd, recv_len);
         enso::send(socket_fd, (void*)phys_addr, recv_len, 0);
 
         // TODO(sadok): This should be transparent to the app.

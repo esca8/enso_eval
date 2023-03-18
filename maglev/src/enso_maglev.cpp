@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
     uint32_t tx_pr_head = 0;
     uint32_t tx_pr_tail = 0;
     tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[MAX_PENDING_TX_REQUESTS + 1];
+        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
@@ -166,16 +166,16 @@ int main(int argc, char** argv) {
 
 #ifdef SEND_BACK
         uint64_t phys_addr = enso::convert_buf_addr_to_phys(socket_fd, buf);
-        enso::send(socket_fd, (void*)phys_addr, recv_len, 0);
+        enso::send(socket_fd, phys_addr, recv_len, 0);
 
         // TODO(sadok): This should be transparent to the app.
         // Save transmission request so that we can free the buffer once
         // it's complete.
         tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
         tx_pending_requests[tx_pr_tail].length = recv_len;
-        tx_pr_tail = (tx_pr_tail + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+        tx_pr_tail = (tx_pr_tail + 1) % (enso::kMaxPendingTxRequests + 1);
 #else
-        free_pkt_buf(socket_fd, recv_len);
+        free_enso_pipe(socket_fd, recv_len);
 #endif
       }
 
@@ -185,8 +185,8 @@ int main(int argc, char** argv) {
       // Free data that was already sent.
       for (uint32_t i = 0; i < nb_tx_completions; ++i) {
         tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
-        enso::free_pkt_buf(tx_req.socket_fd, tx_req.length);
-        tx_pr_head = (tx_pr_head + 1) % (MAX_PENDING_TX_REQUESTS + 1);
+        enso::free_enso_pipe(tx_req.socket_fd, tx_req.length);
+        tx_pr_head = (tx_pr_head + 1) % (enso::kMaxPendingTxRequests + 1);
       }
 #endif
     }

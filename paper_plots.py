@@ -23,6 +23,9 @@ from pubplot.document_classes import usenix
 SYSTEM_NAME = "Ensō"
 SYSTEM_NAME_SHORT = "Ensō"
 BUFFER_NAME_PLURAL = "Ensō Pipes"
+E810_NAME = "E810"
+
+FILE_SUFFIX = "enso"
 
 inches_per_pt = 1.0 / 72.27
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
@@ -88,6 +91,9 @@ linestyle = [
 
 # prop_cycle = mpl.cycler(color=palette)
 prop_cycle = mpl.cycler(color=palette) + mpl.cycler(linestyle=linestyle)
+bar_fill = False
+
+talk = True  # Set to true to generate talk plots.
 
 style = {
     # Line styles.
@@ -122,6 +128,35 @@ style = {
     """,
 }
 
+if talk:
+    mpl.use("pgf")
+
+    E810_NAME = "E810 with DPDK"
+
+    style.update(
+        {
+            "font.family": "sans-serif",
+            "font.size": 7.0,
+            "axes.labelsize": 7.0,
+            "legend.fontsize": 7.0,
+            "xtick.labelsize": 7.0,
+            "ytick.labelsize": 7.0,
+            "pgf.rcfonts": False,
+            "pgf.texsystem": "xelatex",
+            "pgf.preamble": """
+            \\usepackage{fontspec}
+            \\setsansfont{Montserrat}
+        """,
+        }
+    )
+
+    hatch_list = [
+        "///////////////////",
+        "--------------",
+        "++++++++++",
+        "|||||||||||",
+    ]
+
 
 # Apply style globally.
 for k, v in style.items():
@@ -153,7 +188,7 @@ def bar_subplot(
             bar_width,
             yerr=yerr,
             label=d["label"],
-            fill=False,
+            fill=bar_fill,
             hatch=hatch,
             edgecolor=color,
             error_kw=dict(
@@ -207,7 +242,7 @@ def line_subplot(
             bar_width,
             yerr=d["errors"],
             label=d["label"],
-            fill=False,
+            fill=bar_fill,
             hatch=hatch,
             edgecolor=color,
             error_kw=dict(
@@ -392,7 +427,12 @@ def __generic_plot_rate_vs_cores(
         y_label = "Packet rate (Mpps)"
 
         if "on_end" in kwargs:
-            on_end = kwargs["on_end"]
+            func = kwargs["on_end"]
+
+            def on_end(fig, ax):
+                func(fig, ax)
+                add_eth_line(fig, ax)
+
         else:
             on_end = add_eth_line
 
@@ -505,8 +545,8 @@ def __generic_plot_rate_vs_ddio_ways(
 
 def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "enso": (SYSTEM_NAME, "enso_throughput.csv"),
-        "e810": ("E810", "dpdk_e810_throughput.csv"),
+        "enso": (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
+        "e810": (E810_NAME, "dpdk_e810_throughput.csv"),
     }
 
     data_filter = {
@@ -524,11 +564,14 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
         },
     }
 
-    set_fig_size = [width_third, height_third * 0.8]
+    # set_fig_size = [width_third, height_third * 0.8]
+    set_fig_size = [width, height]
 
     def set_ticks(_, ax):
         ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
         ax.set_yticks([0, 50, 100, 150])
+
+    show_eth_line_on_legend = talk
 
     __generic_plot_rate_vs_cores(
         data_dir,
@@ -540,7 +583,7 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path) -> None:
         legend_kwargs={"loc": "lower right", "ncol": 3},
         use_rates=True,
         use_throughput=False,
-        show_eth_line_on_legend=False,
+        show_eth_line_on_legend=show_eth_line_on_legend,
         on_end=set_ticks,
     )
 
@@ -550,8 +593,8 @@ def plot_rate_vs_cores_vs_pkt_sizes(data_dir: Path, dest_dir: Path) -> None:
     pkt_sizes = [64, 128, 256, 512, 1024, 1518]
 
     base_configs = {
-        # 'enso': (SYSTEM_NAME, 'enso_throughput.csv'),
-        "e810": ("E810", "dpdk_e810_throughput.csv")
+        # 'enso': (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
+        "e810": (E810_NAME, "dpdk_e810_throughput.csv")
     }
 
     base_data_filter = {
@@ -601,8 +644,8 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
     fig_name = "rate_vs_cores_vs_pkt_sizes_multi_plot"
 
     base_configs = {
-        "enso": (SYSTEM_NAME, "enso_throughput.csv"),
-        "e810": ("E810", "dpdk_e810_throughput.csv"),
+        "enso": (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
+        "e810": (E810_NAME, "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
@@ -716,11 +759,11 @@ def plot_maglev(data_dir: Path, dest_dir: Path) -> None:
     configs = {
         "enso_cached": (
             f"{SYSTEM_NAME} (Cached)",
-            "enso_maglev_throughput_1000_16.csv",
+            f"{FILE_SUFFIX}_maglev_throughput_1000_16.csv",
         ),
         "enso_syn": (
             f"{SYSTEM_NAME} (SYN Flood)",
-            "enso_maglev_throughput_1000_1048576.csv",
+            f"{FILE_SUFFIX}_maglev_throughput_1000_1048576.csv",
         ),
         "e810_cached": (
             "E810 (Cached)",
@@ -790,19 +833,19 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
     enso_configs = {
         "enso_syn_1": (
             f"{SYSTEM_NAME} (1 core)",
-            Path("enso_maglev_throughput_1000_1048576.csv"),
+            Path(f"{FILE_SUFFIX}_maglev_throughput_1000_1048576.csv"),
         ),
         "enso_syn_2": (
             f"{SYSTEM_NAME} (2 cores)",
-            Path("enso_maglev_throughput_1000_1048576.csv"),
+            Path(f"{FILE_SUFFIX}_maglev_throughput_1000_1048576.csv"),
         ),
         "enso_syn_4": (
             f"{SYSTEM_NAME} (4 cores)",
-            Path("enso_maglev_throughput_1000_1048576.csv"),
+            Path(f"{FILE_SUFFIX}_maglev_throughput_1000_1048576.csv"),
         ),
         "enso_syn_8": (
             f"{SYSTEM_NAME} (8 cores)",
-            Path("enso_maglev_throughput_1000_1048576.csv"),
+            Path(f"{FILE_SUFFIX}_maglev_throughput_1000_1048576.csv"),
         ),
     }
     e810_configs = {
@@ -913,8 +956,11 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
     base_configs = {
-        "enso": (f"{SYSTEM_NAME_SHORT}", data_dir / "enso_throughput.csv"),
-        "e810": ("E810", data_dir / "dpdk_e810_throughput.csv"),
+        "enso": (
+            f"{SYSTEM_NAME_SHORT}",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
+        "e810": (E810_NAME, data_dir / "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
@@ -1007,8 +1053,11 @@ def plot_throughput_vs_cpu_clock(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_throughput_vs_cycles(data_dir: Path, dest_dir: Path) -> None:
     base_configs = {
-        "enso": (f"{SYSTEM_NAME_SHORT}", data_dir / "enso_throughput.csv"),
-        "e810": ("E810", data_dir / "dpdk_e810_throughput.csv"),
+        "enso": (
+            f"{SYSTEM_NAME_SHORT}",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
+        "e810": (E810_NAME, data_dir / "dpdk_e810_throughput.csv"),
     }
 
     base_data_filter = {
@@ -1233,10 +1282,10 @@ def _generic_plot_rtt_vs_load(
 def plot_rtt_vs_load(data_dir: Path, dest_dir: Path, lat_opt=False):
     if lat_opt:
         fig_name = "rtt_vs_load_lat_opt"
-        enso_prefix = "enso_lat"
+        enso_prefix = f"{FILE_SUFFIX}_lat"
     else:
         fig_name = "rtt_vs_load"
-        enso_prefix = "enso"
+        enso_prefix = FILE_SUFFIX
 
     enso_configs = {
         "enso_64": (
@@ -1455,21 +1504,22 @@ def plot_rtt_vs_load_lat_opt(data_dir: Path, dest_dir: Path):
 
 
 def plot_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
+    pcie_bw_prefix = "pcie_bw-64_{cores}"
     configs = {
-        "enso": (
+        FILE_SUFFIX: (
             SYSTEM_NAME_SHORT,
-            "enso_pcie_bw-64_{cores}_4_3100000_100000000000.csv",
+            f"{FILE_SUFFIX}_{pcie_bw_prefix}_4_3100000_100000000000.csv",
             "Socket0,IIO Stack 2 - PCIe1,Part0 (1st x16/x8/x4),",
         ),
         "dpdk_e810": (
-            "E810",
-            "dpdk_e810_pcie_bw-64_{cores}_1_3100000_100000000000.csv",
+            E810_NAME,
+            f"dpdk_e810_{pcie_bw_prefix}_1_3100000_100000000000.csv",
             "Socket0,IIO Stack 1 - PCIe0,Part0 (1st x16/x8/x4),",
         ),
     }
 
     pcie_bw_names = {
-        "enso": f"{SYSTEM_NAME_SHORT} Goodput",
+        FILE_SUFFIX: f"{SYSTEM_NAME_SHORT} Goodput",
         "dpdk_e810": "E810 Goodput",
     }
 
@@ -1599,13 +1649,13 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
     configs = {
         "reactive_desc": (
             "Reactive",
-            "enso_hist.csv",
-            "enso_hist-64_1_4_3100000_{load}.csv",
+            f"{FILE_SUFFIX}_hist.csv",
+            f"{FILE_SUFFIX}_hist-64_1_4_3100000_" + "{load}.csv",
         ),
         "desc_per_pkt": (
             "Per packet",
-            "enso_desc_per_pkt_hist.csv",
-            "enso_desc_per_pkt_hist-64_1_4_3100000_{load}.csv",
+            f"{FILE_SUFFIX}_desc_per_pkt_hist.csv",
+            f"{FILE_SUFFIX}_desc_per_pkt_hist-64_1_4_3100000_" + "{load}.csv",
         ),
     }
     data_filter = {
@@ -1642,8 +1692,8 @@ def plot_rtt_vs_load_reactive_desc(data_dir: Path, dest_dir: Path) -> None:
 def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
     fig_name = "rtt_vs_load_pref_desc"
 
-    enso_prefix = "enso"
-    enso_lat_opt_prefix = "enso_lat"
+    enso_prefix = FILE_SUFFIX
+    enso_lat_opt_prefix = f"{FILE_SUFFIX}_lat"
 
     configs = {
         "enso_64": (
@@ -1657,7 +1707,7 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
             f"{enso_lat_opt_prefix}_hist-64_1_2_3100000_{{load}}.csv",
         ),
         "e810_64": (
-            "E810",
+            E810_NAME,
             "dpdk_e810_hist.csv",
             "dpdk_e810_hist-64_1_1_3100000_{load}.csv",
         ),
@@ -1696,14 +1746,22 @@ def plot_rtt_vs_load_pref_desc(data_dir: Path, dest_dir: Path) -> None:
 
 def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
     configs = {
-        "single_dsc_queue_1": ("1 core", data_dir / "enso_throughput.csv"),
-        "single_dsc_queue_2": ("2 cores", data_dir / "enso_throughput.csv"),
-        "single_dsc_queue_4": ("4 cores", data_dir / "enso_throughput.csv"),
-        "single_dsc_queue_8": ("8 cores", data_dir / "enso_throughput.csv"),
-        # 'multiple_dsc_queue': (
-        #     'Dsc. queue per pkt. queue',
-        #     data_dir / 'enso_mult_dsc_queue_throughput.csv'
-        # )
+        "single_dsc_queue_1": (
+            "1 core",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
+        "single_dsc_queue_2": (
+            "2 cores",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
+        "single_dsc_queue_4": (
+            "4 cores",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
+        "single_dsc_queue_8": (
+            "8 cores",
+            data_dir / f"{FILE_SUFFIX}_throughput.csv",
+        ),
     }
 
     data_filter = {
@@ -1807,8 +1865,8 @@ def plot_rate_vs_nb_pkt_queues(data_dir: Path, dest_dir: Path) -> None:
 def plot_latency_cdf(data_dir: Path, dest_dir: Path) -> None:
     # Data parameters.
     configs = [
-        (SYSTEM_NAME, "enso_hist-64_1_4_3100000_1000000000.csv"),
-        ("E810", "dpdk_e810_hist-64_1_1_3100000_1000000000.csv"),
+        (SYSTEM_NAME, f"{FILE_SUFFIX}_hist-64_1_4_3100000_1000000000.csv"),
+        (E810_NAME, "dpdk_e810_hist-64_1_1_3100000_1000000000.csv"),
     ]
 
     fig, ax = plt.subplots()
@@ -1880,7 +1938,7 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path) -> None:
         for row in rd:
             nb_cores = int(row["nb_cores"])
             rate_dpdk = float(row["tpt_dpdk"])
-            rate_enso = float(row["tpt_enso"])
+            rate_enso = float(row[f"tpt_{FILE_SUFFIX}"])
             dpdk_rate_by_nb_cores[nb_cores] = rate_dpdk
             enso_rate_by_nb_cores[nb_cores] = rate_enso
 
@@ -1895,7 +1953,7 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path) -> None:
     config_summary = {
         "medians": [dpdk_rate_by_nb_cores[c] for c in nb_cores_list],
         "errors": [0] * len(nb_cores_list),
-        "label": "E810",
+        "label": E810_NAME,
     }
 
     data.append(config_summary)
@@ -1931,9 +1989,9 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
             dpdk_tpt.append(float(row["tpt_dpdk"]))
             dpdk_rtts.append(float(row["lat_dpdk"]))
             dpdk_errors.append(float(row["lat_dpdk_err"]))
-            enso_tpt.append(float(row["tpt_enso"]))
-            enso_rtts.append(float(row["lat_enso"]))
-            enso_errors.append(float(row["lat_enso_err"]))
+            enso_tpt.append(float(row[f"tpt_{FILE_SUFFIX}"]))
+            enso_rtts.append(float(row[f"lat_{FILE_SUFFIX}"]))
+            enso_errors.append(float(row[f"lat_{FILE_SUFFIX}_err"]))
 
     fig, ax = plt.subplots()
     fig.set_size_inches(*figsize_third)
@@ -1946,7 +2004,7 @@ def plot_mica_latency(data_dir: Path, dest_dir: Path, lat_opt=False):
     ax.plot(
         dpdk_tpt,
         dpdk_rtts,
-        label="E810",
+        label=E810_NAME,
     )
 
     # ax.set_ylim(0, 50)
@@ -1982,7 +2040,7 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
             target = row["target"]
             targets.append(f"\\texttt{{{target}}}")
             e810_throughput.append(float(row["e810"]))
-            enso_throughput.append(float(row["enso"]))
+            enso_throughput.append(float(row[FILE_SUFFIX]))
 
     data = [
         {
@@ -1990,7 +2048,7 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path) -> None:
             "medians": enso_throughput,
         },
         {
-            "label": "E810",
+            "label": E810_NAME,
             "medians": e810_throughput,
         },
     ]
@@ -2039,18 +2097,18 @@ def plot_motivation_pcie_bw(data_dir: Path, dest_dir: Path) -> None:
         labels,
         goodput,
         label="Goodput",
-        fill=False,
-        hatch=hatch_list[0],
-        edgecolor=palette[0],
+        fill=bar_fill,
+        hatch=hatch_list[1],
+        edgecolor=palette[1],
     )
     ax.bar(
         labels,
         metadata,
         bottom=goodput,
         label="Metadata",
-        fill=False,
-        hatch=hatch_list[1],
-        edgecolor=palette[1],
+        fill=bar_fill,
+        hatch=hatch_list[0],
+        edgecolor=palette[0],
     )
 
     ax.axhline(y=85, color="r", linestyle="--", lw=0.5, label="PCIe limit")
@@ -2091,7 +2149,7 @@ def plot_motivation_cache(data_dir: Path, dest_dir: Path) -> None:
     ax.bar(
         labels,
         miss_ratio,
-        fill=False,
+        fill=bar_fill,
         hatch=hatch_list[2],
         edgecolor=palette[2],
     )

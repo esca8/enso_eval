@@ -1,6 +1,3 @@
-[submodule "fpga_pkt_gen"]
-	path = fpga_pkt_gen
-	url = git@github.com:hsadok/fpga_pkt_gen.git
 [submodule "NormanBaseline"]
 	path = NormanBaseline
 	url = git@github.com:NAtre/NormanBaseline.git

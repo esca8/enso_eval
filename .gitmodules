@@ -4,3 +4,6 @@
 [submodule "tools/ddio-bench"]
 	path = tools/ddio-bench
 	url = https://github.com/hsadok/ddio-bench.git
+[submodule "enso"]
+	path = enso
+	url = https://github.com/crossroadsfpga/enso.git

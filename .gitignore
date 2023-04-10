@@ -5,4 +5,5 @@ pps*.txt
 *.pyc
 build
 *.log
+.vscode/
 experiment_config.toml

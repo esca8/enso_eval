@@ -1,0 +1,45 @@
+# Set the hostnames of the machines you want to use. These must match entries in
+# your ssh config file.
+[hosts]
+dut = "scotchbuild"
+pktgen = "mxhost"
+
+# Set the paths where to copy enso_eval on both the DUT and the pktgen machines.
+[paths]
+dut_path = "/home/osdi23ae/test_reviewer/enso_eval"
+pktgen_path = "/home/osdi23ae/test_reviewer/enso_eval"
+
+[devices]
+# DUT.
+enso_dut_pcie = "65:00.0"  # FPGA NIC.
+dpdk_dut_pcie = "17:00.1"  # E810 NIC.
+dut_fpga_id = "1-12"  # FPGA ID of the FPGA NIC.
+
+# Pktgen.
+# We use EnsoGen to evaluate both Enso and DPDK but we can optionally use
+# different FPGA devices to run EnsoGen depending on whether we are evaluation
+# Enso or DPDK. Here we are using the same FPGA device for both.
+
+# PCIe address of the FPGA NIC to use with EnsoGen when evaluating Enso.
+enso_pktgen_pcie = "65:00.0"
+
+# FPGA NIC to use with EnsoGen when evaluating DPDK.
+dpdk_pktgen_pcie = "65:00.0"
+
+# FPGA ID of the FPGA to use with EnsoGen when evaluating Enso.
+enso_pktgen_fpga_id = "1-12"
+
+# FPGA ID of the FPGA to use with EnsoGen when evaluating DPDK.
+dpdk_pktgen_fpga_id = "1-12"
+
+[logs]
+# Log files. They will be saved in the client.
+dut_log = "dut.log"
+pktgen_log = "pktgen.log"
+
+[extra]
+dpdk_mem_channels = 4
+
+# Skylake.
+nb_llc_ways = 11
+default_nb_ddio_ways = 2

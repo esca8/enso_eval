@@ -2,6 +2,14 @@
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 
+if [ $# -ne 1 ]; then
+    echo "Must specify E810 PCIe address."
+    echo
+    echo "Usage: $0 E810_PCIE_ADDRESS"
+    echo "  E810_PCIE_ADDRESS: PCIe address of E810 NIC."
+    exit 1
+fi
+
 # Enable msr kernel module.
 sudo modprobe msr
 
@@ -24,7 +32,7 @@ make
 
 # Maglev.
 cd $SCRIPT_DIR/maglev
-sudo rm -rf build_release
+# sudo rm -rf build_release
 mkdir -p build_release
 cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
@@ -32,7 +40,7 @@ make
 
 # Log aggregator.
 cd $SCRIPT_DIR/log_aggregator
-sudo rm -rf build_release
+# sudo rm -rf build_release
 mkdir -p build_release
 cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
@@ -43,9 +51,9 @@ cd $SCRIPT_DIR/NormanBaseline
 sudo rm -rf build
 mkdir -p build
 cd build
-cmake -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
+cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 
 # Bind E810 to DPDK.
 sudo modprobe uio_pci_generic
-sudo dpdk-devbind.py -b uio_pci_generic 17:00.1
+sudo dpdk-devbind.py -b uio_pci_generic $1

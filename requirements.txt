@@ -1,10 +1,11 @@
 click
-matplotlib
-netexp==0.1.13
 enso-nic
+matplotlib
+netexp==0.1.16
 numpy
 pandas
 paramiko
 pubplot
 rich
 scapy
+tomli

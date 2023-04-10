@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 
+import asyncio
 import itertools
+import subprocess
 import sys
+import tempfile
 import time
+import tomli
 
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional, TextIO, Union
 
 import click
-import paramiko
 
-from rich.console import Group
+from rich.console import Group, Console
 from rich.live import Live
 from rich.progress import (
     BarColumn,
@@ -22,11 +25,11 @@ from rich.progress import (
 )
 
 from netexp.helpers import (
-    get_ssh_client,
-    remote_command,
-    watch_command,
-    set_remote_host_clock,
+    set_host_clock,
     download_file,
+    LocalHost,
+    RemoteHost,
+    get_host_from_hostname,
 )
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
@@ -34,58 +37,202 @@ from netexp.throughput import zero_loss_throughput
 from enso.ensogen import EnsoGen
 from enso.enso_nic import EnsoNic
 
+console = Console()
+
 if sys.version_info < (3, 9, 0):
-    raise Exception("Python 3.9 or a more recent version is required.")
-
-PKTGEN_HOSTNAME = "mxhost"
-DUT_HOSTNAME = "scotchbuild"
-
-ENSO_PATH = "/home/sadok/enso"
-ENSO_EVAL_PATH = "/home/sadok/enso_eval"
-
-# RUN_ENSO_ECHO_CMD = f'sudo {ENSO_PATH}/build/software/echo_event'
-RUN_ENSO_ECHO_CMD = f"sudo {ENSO_PATH}/build/software/examples/echo"
-RUN_ENSO_MANY_DSC_QUEUES_ECHO_CMD = RUN_ENSO_ECHO_CMD
-RUN_DPDK_ECHO_CMD = f"sudo {ENSO_EVAL_PATH}/NormanBaseline/build/bin/server"
-RUN_SETUP_CMD = f"sudo {ENSO_EVAL_PATH}/setup.sh"
-
-PCIE_BW_OUT_FILE = "/home/sadok/pcie_out.csv"
-PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
-
-L1D_MISS_COMMAND = ""
-L1D_MISS_OUT_FILE = ""
-
-MAGLEV_PATH = f"{ENSO_EVAL_PATH}/maglev/build_release/bin"
-ENSO_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/enso_maglev"
-DPDK_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/dpdk_maglev"
-
-TOOLS_PATH = f"{ENSO_EVAL_PATH}/tools"
-CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/ddio-bench/change-ddio"
-
-ENSO_DUT_PCIE_ADDR = "65:00.0"
-ENSO_DUT_FPGA_ID = "1-12"
-
-DPDK_MEM_CHANNELS = 4
-DPDK_DUT_PCIE_ADDR = "17:00.1"
-
-# We use Enso Pktgen (at PKTGEN_HOSTNAME) to test both Enso and DPDK.
-PKTGEN_PCIE_ADDR_ENSO = "0000:65:00.0"  # Pktgen used to test Enso.
-# PKTGEN_PCIE_ADDR_DPDK = "0000:17:00.0"  # Pktgen used to test DPDK.
-PKTGEN_PCIE_ADDR_DPDK = "0000:65:00.0"  # Using same FPGA for both experiments.
-
-PKTGEN_ENSO_FPGA_ID = "1-12"
-# PKTGEN_DPDK_FPGA_ID = "1-13"
-PKTGEN_DPDK_FPGA_ID = "1-12"  # Using same FPGA for both experiments.
-
-DEFAULT_NB_LLC_WAYS = 11  # Skylake.
-DEFAULT_NB_DDIO_WAYS = 2
-
-DUT_LOG_FILE = "dut.log"
-PKTGEN_LOG_FILE = "pktgen.log"
+    raise RuntimeError("Python 3.9 or a more recent version is required.")
 
 
-def set_remote_ddio_ways(
-    ssh_client: paramiko.SSHClient,
+def set_constants(config: dict):
+    """Set constants for the experiments."""
+    global DUT_HOSTNAME
+    global PKTGEN_HOSTNAME
+    DUT_HOSTNAME = config["hosts"]["dut"]
+    PKTGEN_HOSTNAME = config["hosts"]["pktgen"]
+
+    global PKTGEN_ENSO_EVAL_PATH
+    global PKTGEN_ENSO_PATH
+    PKTGEN_ENSO_EVAL_PATH = config["paths"]["pktgen_path"]
+    PKTGEN_ENSO_PATH = f"{PKTGEN_ENSO_EVAL_PATH}/enso"
+
+    global DUT_ENSO_EVAL_PATH
+    global DUT_ENSO_PATH
+    DUT_ENSO_EVAL_PATH = config["paths"]["dut_path"]
+    DUT_ENSO_PATH = f"{DUT_ENSO_EVAL_PATH}/enso"
+
+    global RUN_ENSO_ECHO_CMD
+    global RUN_ENSO_ECHO_EVENT_CMD
+    global RUN_DPDK_ECHO_CMD
+    global RUN_DUT_SETUP_CMD
+    global RUN_ENSO_SETUP_CMD
+    RUN_ENSO_ECHO_CMD = (
+        f"sudo {DUT_ENSO_PATH}/build/software/examples/new_echo"
+    )
+    RUN_ENSO_ECHO_EVENT_CMD = (
+        f"sudo {DUT_ENSO_PATH}/build/software/examples/new_echo_event"
+    )
+    RUN_DPDK_ECHO_CMD = (
+        f"sudo {DUT_ENSO_EVAL_PATH}/NormanBaseline/build/bin/server"
+    )
+    RUN_DUT_SETUP_CMD = f"{DUT_ENSO_EVAL_PATH}/dut_setup.sh"
+
+    global PCIE_BW_OUT_FILE
+    global PCIE_BW_COMMAND
+    PCIE_BW_OUT_FILE = "/home/sadok/pcie_out.csv"
+    PCIE_BW_COMMAND = f"sudo pcm-iio 1.0 -csv={PCIE_BW_OUT_FILE}"
+
+    global MAGLEV_PATH
+    global ENSO_MAGLEV_CMD
+    global DPDK_MAGLEV_CMD
+    MAGLEV_PATH = f"{DUT_ENSO_EVAL_PATH}/maglev/build_release/bin"
+    ENSO_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/enso_maglev"
+    DPDK_MAGLEV_CMD = f"sudo {MAGLEV_PATH}/dpdk_maglev"
+
+    global TOOLS_PATH
+    global CHANGE_DDIO_CMD
+    TOOLS_PATH = f"{DUT_ENSO_EVAL_PATH}/tools"
+    CHANGE_DDIO_CMD = f"sudo {TOOLS_PATH}/ddio-bench/change-ddio"
+
+    global ENSO_DUT_PCIE_ADDR
+    global ENSO_DUT_FPGA_ID
+    ENSO_DUT_PCIE_ADDR = config["devices"]["enso_dut_pcie"]
+    ENSO_DUT_FPGA_ID = config["devices"]["dut_fpga_id"]
+
+    global DPDK_MEM_CHANNELS
+    global DPDK_DUT_PCIE_ADDR
+    DPDK_MEM_CHANNELS = config["extra"]["dpdk_mem_channels"]
+    DPDK_DUT_PCIE_ADDR = config["devices"]["dpdk_dut_pcie"]
+
+    # We use Ensō Pktgen (at PKTGEN_HOSTNAME) to test both Ensō and DPDK.
+    global PKTGEN_PCIE_ADDR_ENSO
+    global PKTGEN_PCIE_ADDR_DPDK
+    PKTGEN_PCIE_ADDR_ENSO = config["devices"]["enso_pktgen_pcie"]
+    PKTGEN_PCIE_ADDR_DPDK = config["devices"]["dpdk_pktgen_pcie"]
+
+    global PKTGEN_ENSO_FPGA_ID
+    global PKTGEN_DPDK_FPGA_ID
+    PKTGEN_ENSO_FPGA_ID = config["devices"]["enso_pktgen_fpga_id"]
+    PKTGEN_DPDK_FPGA_ID = config["devices"]["dpdk_pktgen_fpga_id"]
+
+    global DEFAULT_NB_LLC_WAYS
+    global DEFAULT_NB_DDIO_WAYS
+    DEFAULT_NB_LLC_WAYS = config["extra"]["nb_llc_ways"]
+    DEFAULT_NB_DDIO_WAYS = config["extra"]["default_nb_ddio_ways"]
+
+    global DUT_LOG_FILE
+    global PKTGEN_LOG_FILE
+    DUT_LOG_FILE = config["logs"]["dut_log"]
+    PKTGEN_LOG_FILE = config["logs"]["pktgen_log"]
+
+
+async def update_remote_repos(
+    hostname_paths: dict[str, str], hostname_logs: dict[str, TextIO]
+) -> None:
+    """Run rsync to update the remote repos."""
+    local_enso_eval_path = Path(__file__).resolve().parent
+
+    # Run git ls-files --exclude-standard -oi --directory to get the list of
+    # files to exclude and save it to a temporary file.
+    excluded_files = tempfile.NamedTemporaryFile()
+    get_ignore_files_cmd = [
+        "git",
+        "ls-files",
+        "--exclude-standard",
+        "-oi",
+        "--directory",
+    ]
+
+    subprocess.run(
+        get_ignore_files_cmd, stdout=excluded_files, cwd=local_enso_eval_path
+    )
+    subprocess.run(
+        get_ignore_files_cmd,
+        stdout=excluded_files,
+        cwd=local_enso_eval_path / "enso",
+    )
+
+    # Also ignore .git.
+    excluded_files.write(b".git\n")
+    excluded_files.write(b"enso/.git\n")
+    excluded_files.flush()
+
+    async def update_remote_repo(
+        hostname: str, path: str, log: TextIO, excluded_files_name: str
+    ) -> None:
+        """Update a remote repo."""
+        rsync_cmd = [
+            "rsync",
+            "-rlptzv",
+            "--progress",
+            "--exclude-from",
+            excluded_files_name,
+            f"{local_enso_eval_path}/",
+            f"{hostname}:{path}",
+        ]
+
+        subprocess.run(rsync_cmd, stdout=log, stderr=log)
+
+        bitstream_path = "enso/hardware_test/alt_ehipc2_hw.sof"
+
+        # Also sync the bitstream.
+        rsync_cmd = [
+            "rsync",
+            "-rlptzv",
+            "--progress",
+            f"{local_enso_eval_path}/{bitstream_path}",
+            f"{hostname}:{path}/{bitstream_path}",
+        ]
+        subprocess.run(rsync_cmd, stdout=log, stderr=log)
+
+    update_tasks = []
+    for hostname, path in hostname_paths.items():
+        update_tasks.append(
+            asyncio.create_task(
+                update_remote_repo(
+                    hostname,
+                    path,
+                    hostname_logs[hostname],
+                    excluded_files.name,
+                )
+            )
+        )
+
+    for task in update_tasks:
+        await task
+
+    del excluded_files
+
+
+async def setup_remote_repos(
+    hostname_paths: dict[str, str], hostname_logs: dict[str, TextIO]
+) -> None:
+    """Run setup script in the remote repos."""
+
+    async def run_setup(hostname: str, path: str, log: TextIO) -> None:
+        host = get_host_from_hostname(hostname)
+        host_setup = host.run_command(
+            f"{path}/enso/setup.sh", source_bashrc=True
+        )
+        host_setup.watch(stdout=log, stderr=log)
+        if host_setup.recv_exit_status() != 0:
+            raise RuntimeError(f"{hostname} setup failed.")
+
+        del host
+
+    setup_tasks = []
+    for hostname, path in hostname_paths.items():
+        setup_tasks.append(
+            asyncio.create_task(
+                run_setup(hostname, path, hostname_logs[hostname])
+            )
+        )
+
+    for task in setup_tasks:
+        await task
+
+
+def set_ddio_ways(
+    host: Union[LocalHost, RemoteHost],
     device_bus: str,
     nb_ways: int,
     total_nb_ways: int,
@@ -104,12 +251,11 @@ def set_remote_ddio_ways(
     enable_ddio = int(nb_ways > 0)
     device_bus = device_bus.split("0x")[-1]
 
-    cmd = remote_command(
-        ssh_client,
+    cmd = host.run_command(
         f"{CHANGE_DDIO_CMD} 0x{device_bus} {enable_ddio}",
-        print_command=True,
+        print_command=log_file,
     )
-    watch_command(cmd, stdout=log_file, stderr=log_file)
+    cmd.watch(stdout=log_file, stderr=log_file)
     status = cmd.recv_exit_status()
     if status != 0:
         raise RuntimeError(f'Could not change DDIO for bus "{device_bus}"')
@@ -125,9 +271,12 @@ def set_remote_ddio_ways(
 
     full_mask = (1 << total_nb_ways) - 1
     ddio_mask = (full_mask << (total_nb_ways - nb_ways)) & full_mask
-    cmd = remote_command(ssh_client, f"sudo wrmsr 0xc8b {hex(ddio_mask)}")
-    watch_command(cmd, stdout=log_file, stderr=log_file)
+
+    cmd = host.run_command(f"sudo wrmsr 0xc8b {hex(ddio_mask)}")
+    cmd.watch(stdout=log_file, stderr=log_file)
+
     status = cmd.recv_exit_status()
+
     if status != 0:
         raise RuntimeError(
             f"Could not change the number of DDIO ways to {nb_ways}"
@@ -162,11 +311,17 @@ class Dut:
         precision: int = 100_000_000,
     ) -> int:
         self.wait_ready()
+
+        # Warmup.
+        pktgen.start(100_000_000_000, 500_000_000)
+        pktgen.wait_transmission_done()
+
         throughput = zero_loss_throughput(
             pktgen,
             pkt_size,
             max_throughput=max_throughput,
             precision=precision,
+            log_file=pktgen.log_file,
         )
         return throughput
 
@@ -176,16 +331,23 @@ class MultiCoreDut(Dut):
         self,
         cpu_clock: int,
         pcie_device_addr: str,
-        nb_llc_ways: int = DEFAULT_NB_LLC_WAYS,
-        nb_ddio_ways: int = DEFAULT_NB_DDIO_WAYS,
+        nb_llc_ways: Optional[int] = None,
+        nb_ddio_ways: Optional[int] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
 
         self.core_clocks = {}
         self.last_ddio_setting = {}
-        self.cpu_clock = (cpu_clock,)
+        self.cpu_clock = cpu_clock
         self.pcie_device_addr = pcie_device_addr
+
+        if nb_llc_ways is None:
+            nb_llc_ways = DEFAULT_NB_LLC_WAYS
+
+        if nb_ddio_ways is None:
+            nb_ddio_ways = DEFAULT_NB_DDIO_WAYS
+
         self.nb_llc_ways = nb_llc_ways
         self.nb_ddio_ways = nb_ddio_ways
 
@@ -201,7 +363,8 @@ class MultiCoreDut(Dut):
         self.nb_ddio_ways = nb_ways
         self.apply_ddio_ways()
 
-    def get_ssh_client(self) -> paramiko.SSHClient:
+    @property
+    def host(self) -> Union[LocalHost, RemoteHost]:
         raise NotImplementedError
 
     def get_hostname(self) -> str:
@@ -212,9 +375,7 @@ class MultiCoreDut(Dut):
 
         for i in range(nb_cores):
             if self.core_clocks.get(i, None) != self.cpu_clock:
-                set_remote_host_clock(
-                    self.get_ssh_client(), self.cpu_clock, [i]
-                )
+                set_host_clock(self.host, self.cpu_clock, [i])
                 self.core_clocks[i] = self.cpu_clock
                 wait_for_clock = True
 
@@ -230,34 +391,14 @@ class MultiCoreDut(Dut):
         if self.last_ddio_setting.get(device_bus, None) == self.nb_ddio_ways:
             return
 
-        set_remote_ddio_ways(
-            self.get_ssh_client(),
+        set_ddio_ways(
+            self.host,
             device_bus,
             self.nb_ddio_ways,
             self.nb_llc_ways,
             self.log_file,
         )
         self.last_ddio_setting[device_bus] = self.nb_ddio_ways
-
-
-class NopDut(MultiCoreDut):
-    def start(self, nb_cores: int, queues_per_core: int = 1) -> None:
-        pass
-
-    def restart(self) -> None:
-        pass
-
-    def wait_ready(self) -> None:
-        pass
-
-    def stop(self) -> None:
-        pass
-
-    def wait_stop(self) -> None:
-        pass
-
-    def set_cpu_clock(self, clk_frequency) -> None:
-        pass
 
 
 class EnsoEchoDut(MultiCoreDut):
@@ -267,7 +408,6 @@ class EnsoEchoDut(MultiCoreDut):
         pcie_device_addr: str,
         desc_per_pkt: bool = False,
         cpu_clock: int = 0,
-        port: int = 80,
         many_dsc_queues: bool = False,
         verbose: bool = False,
         **kwargs: Any,
@@ -276,46 +416,36 @@ class EnsoEchoDut(MultiCoreDut):
 
         self.nic = nic
         self.desc_per_pkt = desc_per_pkt
-        self.port = port
         self.many_dsc_queues = many_dsc_queues
         self.verbose = verbose
-
-        self.sw_instances = []
-        self.running = False
+        self.sw_instance = None
 
     def start(
-        self, nb_cores: int, queues_per_core: int = 4, nb_cycles: int = 0
+        self, nb_cores: int, queues_per_core: int = 2, nb_cycles: int = 0
     ) -> None:
-        if self.running:
+        if self.sw_instance is not None:
             raise RuntimeError("Program already running")
 
         if self.desc_per_pkt:
             self.nic.enable_desc_per_pkt()
 
-        if self.many_dsc_queues:
-            cmd = RUN_ENSO_MANY_DSC_QUEUES_ECHO_CMD
-        else:
-            cmd = RUN_ENSO_ECHO_CMD
+        cmd = RUN_ENSO_ECHO_CMD
 
         self.apply_clock_to_cores(nb_cores)
         self.apply_ddio_ways()
 
-        for i in range(nb_cores):
-            sw = remote_command(
-                self.nic.ssh_client,
-                f"{cmd} {i} {self.port} {queues_per_core} {nb_cycles}",
-                pty=True,
-                print_command=True,
-            )
-            self.sw_instances.append(sw)
+        self.sw_instance = self.nic.host.run_command(
+            f"{cmd} {nb_cores} {queues_per_core} {nb_cycles}",
+            pty=True,
+            print_command=self.log_file,
+        )
 
         self.running_nb_cores = nb_cores
         self.running_queues_per_core = queues_per_core
         self.running_nb_cycles = nb_cycles
-        self.running = True
 
     def restart(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             raise RuntimeError("DUT not running")
         self.stop()
         self.wait_stop()
@@ -327,52 +457,44 @@ class EnsoEchoDut(MultiCoreDut):
         self.wait_ready()
 
     def wait_ready(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             raise RuntimeError("Program did not start")
 
-        for sw_inst in self.sw_instances:
-            watch_command(
-                sw_inst,
-                keyboard_int=self.stop,
-                stdout=self.log_file,
-                stderr=self.log_file,
-                stop_pattern="Starting...",
-            )
+        self.sw_instance.watch(
+            keyboard_int=self.stop,
+            stdout=self.log_file,
+            stderr=self.log_file,
+            stop_pattern="Mbps",
+        )
 
-            # If a sw instance already finished, something wrong happened.
-            if sw_inst.exit_status_ready():
-                raise RuntimeError("Program terminated before experiment")
+        # If a sw instance already finished, something wrong happened.
+        if self.sw_instance.exit_status_ready():
+            raise RuntimeError("Program terminated before experiment")
 
     def stop(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             return
 
-        for sw_inst in self.sw_instances:
-            sw_inst.send(b"\x03")  # Ctrl+C.
-
-        for sw_inst in self.sw_instances:
-            watch_command(sw_inst, stdout=self.log_file, stderr=self.log_file)
+        self.sw_instance.send(b"\x03")  # Ctrl+C.
+        self.sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
 
         # Set clocks back to maximum.
-        set_remote_host_clock(
-            self.nic.ssh_client, 0, list(range(self.running_nb_cores))
-        )
+        set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
 
         if self.desc_per_pkt:
             self.nic.disable_desc_per_pkt()
 
-        self.sw_instances = []
-
-        self.running = False
+        self.sw_instance = None
 
     def wait_stop(self) -> None:
         pass
 
-    def get_ssh_client(self) -> paramiko.SSHClient:
-        return self.nic.ssh_client
+    @property
+    def host(self) -> Union[LocalHost, RemoteHost]:
+        return self.nic.host
 
     def get_hostname(self) -> str:
-        return self.nic.host
+        return self.nic.host_name
 
 
 class EnsoMaglevDut(EnsoEchoDut):
@@ -388,13 +510,12 @@ class EnsoMaglevDut(EnsoEchoDut):
         self.nb_backends = nb_backends
 
         self.core_clocks = {}
-        self.sw_instances = []
-        self.running = False
+        self.sw_instance = None
 
     def start(
         self, nb_cores: int, queues_per_core: int = 4, nb_cycles: int = 0
     ) -> None:
-        if self.running:
+        if self.sw_instance is not None:
             raise RuntimeError("Program already running")
 
         # Maglev relies on hashing flows to cores.
@@ -402,40 +523,27 @@ class EnsoMaglevDut(EnsoEchoDut):
 
         self.apply_clock_to_cores(nb_cores)
 
-        # We need proc-type=auto here so that we can start multiple DPDK
-        # processes.
-        for i in range(nb_cores):
-            sw = remote_command(
-                self.nic.ssh_client,
-                f"{ENSO_MAGLEV_CMD} -l {i} --proc-type=auto -- "
-                f"{i} {queues_per_core} {self.nb_backends}",
-                pty=True,
-                print_command=True,
-            )
-            self.sw_instances.append(sw)
+        self.sw_instance = self.host.run_command(
+            f"{ENSO_MAGLEV_CMD} -l {nb_cores-1}-{nb_cores-1} -- "
+            f"{nb_cores} {queues_per_core} {self.nb_backends}",
+            pty=True,
+            print_command=self.log_file,
+        )
 
         self.running_nb_cores = nb_cores
         self.running_queues_per_core = queues_per_core
-        self.running = True
 
     def stop(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             return
 
-        for sw_inst in self.sw_instances:
-            sw_inst.send(b"\x03")  # Ctrl+C.
-
-        for sw_inst in self.sw_instances:
-            watch_command(sw_inst, stdout=self.verbose, stderr=self.verbose)
+        self.sw_instance.send(b"\x03")  # Ctrl+C.
+        self.sw_instance.watch(stdout=self.verbose, stderr=self.verbose)
 
         # Set clocks back to maximum.
-        set_remote_host_clock(
-            self.nic.ssh_client, 0, list(range(self.running_nb_cores))
-        )
+        set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
 
-        self.sw_instances = []
-
-        self.running = False
+        self.sw_instance = None
 
 
 class DpdkEchoDut(MultiCoreDut):
@@ -453,8 +561,8 @@ class DpdkEchoDut(MultiCoreDut):
         self.verbose = verbose
         self.core_clocks = {}
         self.ssh_client = None
-
-        self.running = False
+        self._host = None
+        self.sw_instance = None
 
     def set_cpu_clock(self, cpu_clock: int) -> None:
         self.cpu_clock = cpu_clock
@@ -462,7 +570,7 @@ class DpdkEchoDut(MultiCoreDut):
     def start(
         self, nb_cores: int, queues_per_core: int = 1, nb_cycles: int = 0
     ) -> None:
-        if self.running:
+        if self.sw_instance is not None:
             raise RuntimeError("Program already running")
 
         self.running_cores = list(range(nb_cores))
@@ -473,25 +581,21 @@ class DpdkEchoDut(MultiCoreDut):
             pci_allow_list=DPDK_DUT_PCIE_ADDR,
         )
 
-        ssh_client = self.get_ssh_client()
-
         self.apply_clock_to_cores(nb_cores)
 
-        self.sw_instance = remote_command(
-            ssh_client,
+        self.sw_instance = self.host.run_command(
             f"{RUN_DPDK_ECHO_CMD} {dpdk_config} -- "
             f"--q-per-core {queues_per_core} --nb-cycles {nb_cycles}",
             pty=True,
-            print_command=True,
+            print_command=self.log_file,
         )
 
-        self.running = True
         self.running_nb_cores = nb_cores
         self.running_queues_per_core = queues_per_core
         self.nb_cycles = nb_cycles
 
     def restart(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             raise RuntimeError("DUT not running")
         self.stop()
         self.wait_stop()
@@ -501,11 +605,10 @@ class DpdkEchoDut(MultiCoreDut):
         self.wait_ready()
 
     def wait_ready(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             raise RuntimeError("Program did not start")
 
-        watch_command(
-            self.sw_instance,
+        self.sw_instance.watch(
             keyboard_int=self.stop,
             stop_pattern="Starting core 0 with first queue 0",
             stdout=self.log_file,
@@ -517,30 +620,19 @@ class DpdkEchoDut(MultiCoreDut):
             raise RuntimeError("Program terminated before experiment")
 
     def stop(self) -> None:
-        if not self.running:
+        if self.sw_instance is None:
             return
 
         self.sw_instance.send(b"\x03")  # Ctrl+C.
-        watch_command(
-            self.sw_instance, stdout=self.log_file, stderr=self.log_file
-        )
-
-        ssh_client = self.get_ssh_client()
+        self.sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
 
         # Set clocks back to maximum.
-        set_remote_host_clock(ssh_client, 0, self.running_cores)
+        set_host_clock(self.host, 0, self.running_cores)
 
         self.close_ssh_client()
 
-        self.running = False
-
     def wait_stop(self) -> None:
         pass
-
-    def get_ssh_client(self) -> paramiko.SSHClient:
-        if self.ssh_client is None:
-            self.ssh_client = get_ssh_client(self.hostname)
-        return self.ssh_client
 
     def close_ssh_client(self) -> None:
         if self.ssh_client is None:
@@ -548,6 +640,12 @@ class DpdkEchoDut(MultiCoreDut):
         self.ssh_client.close()
         del self.ssh_client
         self.ssh_client = None
+
+    @property
+    def host(self) -> Union[LocalHost, RemoteHost]:
+        if self._host is None:
+            self._host = get_host_from_hostname(self.hostname)
+        return self._host
 
     def get_hostname(self) -> str:
         return self.hostname
@@ -563,11 +661,12 @@ class DpdkMaglevDut(DpdkEchoDut):
     ) -> None:
         super().__init__(hostname, pcie_device_addr, **kwargs)
         self.nb_backends = nb_backends
+        self.sw_instance = None
 
     def start(
         self, nb_cores: int, queues_per_core: int = 1, nb_cycles: int = 0
     ) -> None:
-        if self.running:
+        if self.sw_instance is not None:
             raise RuntimeError("Program already running")
 
         self.running_cores = list(range(nb_cores))
@@ -578,19 +677,15 @@ class DpdkMaglevDut(DpdkEchoDut):
             pci_allow_list=DPDK_DUT_PCIE_ADDR,
         )
 
-        ssh_client = self.get_ssh_client()
-
         self.apply_clock_to_cores(nb_cores)
 
-        self.sw_instance = remote_command(
-            ssh_client,
+        self.sw_instance = self.host.run_command(
             f"{DPDK_MAGLEV_CMD} {dpdk_config} -- "
             f"--q-per-core {queues_per_core} --nb-backends {self.nb_backends}",
             pty=True,
-            print_command=True,
+            print_command=self.log_file,
         )
 
-        self.running = True
         self.running_nb_cores = nb_cores
         self.running_queues_per_core = queues_per_core
 
@@ -651,7 +746,6 @@ class ThroughputExperiment(Experiment):
 
         # If file exists, continue where we left.
         if self.save_name.exists():
-            print(self.save_name)
             with open(self.save_name) as f:
                 read_header = f.readline()
                 assert header == read_header
@@ -692,7 +786,7 @@ class ThroughputExperiment(Experiment):
             exp_str_with_precision = f"{exp_str},{self.precision}"
 
             if self.experiment_tracker[exp_str_with_precision] > current_iter:
-                print(f"Skipping: {exp_str_with_precision}")
+                console.log(f"[orange1]Skipping: {exp_str_with_precision}")
                 step_progress.update(task_id, advance=1)
                 continue
 
@@ -801,7 +895,7 @@ class LatencyExperiment(Experiment):
                 exp_str = f"{pkt_size},{cores},{q_per_core},{cpu_clock},{load}"
 
                 if save_file_name.exists():
-                    print(f"Skipping: {save_file_name}")
+                    console.log(f"[orange1]Skipping: {save_file_name}")
                     step_progress.update(task_id, advance=1)
                     continue
 
@@ -840,7 +934,7 @@ class LatencyExperiment(Experiment):
                     self.pktgen.wait_transmission_done()
                 except RuntimeError as e:
                     # HACK(sadok): Should use proper Exception class.
-                    if e.args[0] != "Error running Enso Pktgen":
+                    if e.args[0] != "Error running EnsōGen":
                         raise
                     save_file = False or self.always_save
 
@@ -852,27 +946,21 @@ class LatencyExperiment(Experiment):
                 self.pktgen.rtt_hist = og_rtt_hist
                 # self.pktgen.stats_delay = og_stats_delay
 
-                # Do not save if error occurred in Enso pktgen. This includes
+                # Do not save if error occurred in EnsōGen. This includes
                 # not receiving all packets back, which indicates that the DUT
                 # cannot keep up with the offered load.
                 if save_file:
-                    print("nb_rx_pkts: ", nb_rx_pkts)
-                    print("nb_pkts: ", nb_pkts)
-
                     if nb_rx_pkts > nb_pkts:
                         raise RuntimeError(
                             "Received more packets than sent. "
                             "Measurement is unreliable."
                         )
 
-                    print(
-                        f"Downloading file {self.pktgen.hist_file} to "
-                        f"{save_file_name}"
-                    )
                     download_file(
-                        self.pktgen.nic.host,
+                        self.pktgen.nic.host_name,
                         self.pktgen.hist_file,
-                        save_file_name,
+                        str(save_file_name),
+                        log_file=self.pktgen.log_file,
                     )
                 else:
                     steps = len(self.throughput_loads) - i
@@ -961,7 +1049,7 @@ class MeasureDutExperiment(Experiment):
             exp_str = f"{pkt_size},{cores},{q_per_core},{cpu_clock},{load}"
 
             if save_file_name.exists():
-                print(f"Skipping: {save_file_name}")
+                console.log(f"Skipping: {save_file_name}")
                 step_progress.update(task_id, advance=1)
                 continue
 
@@ -985,6 +1073,12 @@ class MeasureDutExperiment(Experiment):
 
             self.measure_dut(save_file_name)
 
+            self.pktgen.pktgen_cmd.watch(
+                timeout=1,
+                stdout=self.pktgen.log_file,
+                stderr=self.pktgen.log_file,
+            )
+
             self.pktgen.stop()
             self.dut.stop()
 
@@ -1001,19 +1095,20 @@ class MeasureDutExperiment(Experiment):
 
 class PcieBwExperiment(MeasureDutExperiment):
     def measure_dut(self, save_file_name):
-        ssh_client = get_ssh_client(self.dut.get_hostname())
+        client = get_host_from_hostname(self.dut.get_hostname())
 
-        cmd = remote_command(ssh_client, PCIE_BW_COMMAND, pty=True)
+        cmd = client.run_command(PCIE_BW_COMMAND, pty=True)
         time.sleep(self.target_duration)
         cmd.send(b"\x03")  # Ctrl+C.
 
-        watch_command(cmd, stdout=self.verbose, stderr=self.verbose)
-
-        ssh_client.close()
-        del ssh_client
+        cmd.watch(stdout=self.verbose, stderr=self.verbose)
+        del client
 
         download_file(
-            self.dut.get_hostname(), PCIE_BW_OUT_FILE, save_file_name
+            self.dut.get_hostname(),
+            PCIE_BW_OUT_FILE,
+            save_file_name,
+            log_file=self.dut.log_file,
         )
 
         # Remove null bytes from file.
@@ -1021,24 +1116,6 @@ class PcieBwExperiment(MeasureDutExperiment):
             data = f.read()
         with open(save_file_name, "wb") as f:
             f.write(data.replace(b"\x00", b""))
-
-
-class L1dMissExperiment(MeasureDutExperiment):
-    def measure_dut(self, save_file_name):
-        ssh_client = get_ssh_client(self.dut.get_hostname())
-
-        cmd = remote_command(ssh_client, L1D_MISS_COMMAND, pty=True)
-        time.sleep(self.target_duration)
-        cmd.send(b"\x03")  # Ctrl+C.
-
-        watch_command(cmd, stdout=self.verbose, stderr=self.verbose)
-
-        ssh_client.close()
-        del ssh_client
-
-        download_file(
-            self.dut.get_hostname(), L1D_MISS_OUT_FILE, save_file_name
-        )
 
 
 class ExperimentTracker:
@@ -1097,92 +1174,120 @@ class ExperimentTracker:
             )
 
 
-# cpu_clocks = [1200000, 1300000, 1500000, 1600000, 1700000, 1800000, 2000000,
-#               2100000, 2200000, 2300000, 2500000, 2600000, 2700000, 2800000,
-#               3000000, 3100000]
-cpu_clocks = [1200000, 1600000, 2000000, 2300000, 2700000, 3100000]
-max_clock = max(cpu_clocks)
+max_clock = 3100000
 
 throughput_loads_gbps = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100]
 throughput_loads = [load * 1_000_000_000 for load in throughput_loads_gbps]
 
-# Packet sizes to be used according to RFC 2544.
-# pkt_sizes = [64, 128, 256, 512, 1024, 1280, 1518]
 pkt_sizes = [64, 128, 256, 512, 1024, 1518]
 
-nb_cycles = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
 
-iterations = 10
+async def load_dut_nic(
+    dut_log_file: TextIO, load_bitstream: bool, skip_config: bool, lat: bool
+) -> EnsoNic:
+    with console.status("Loading DUT NIC"):
+        dut_nic = EnsoNic(
+            ENSO_DUT_FPGA_ID,
+            DUT_ENSO_PATH,
+            host_name=DUT_HOSTNAME,
+            verbose=False,
+            log_file=dut_log_file,
+            load_bitstream=load_bitstream,
+            skip_config=skip_config,
+            latency_opt=lat,
+        )
+        dut_nic.get_stats()
+
+    console.log("[green]Done loading DUT NIC")
+    return dut_nic
 
 
-def enso_experiments(
-    data_dir: Path, load_bitstream: bool, lat: bool
+async def load_pktgen(
+    pktgen_log_file: TextIO, load_bitstream: bool, skip_config: bool
+) -> EnsoGen:
+    with console.status("Loading Pktgen NIC"):
+        pktgen_nic = EnsoNic(
+            PKTGEN_ENSO_FPGA_ID,
+            PKTGEN_ENSO_PATH,
+            host_name=PKTGEN_HOSTNAME,
+            verbose=False,
+            log_file=pktgen_log_file,
+            load_bitstream=load_bitstream,
+            skip_config=skip_config,
+        )
+
+        pktgen = EnsoGen(
+            pktgen_nic,
+            multicore=True,
+            check_tx_rate=True,
+            pcie_addr=PKTGEN_PCIE_ADDR_ENSO,
+            log_file=pktgen_log_file,
+        )
+
+    console.log("[green]Done loading Pktgen NIC")
+    return pktgen
+
+
+async def run_setup(dut_log_file: TextIO) -> None:
+    with console.status("Running setup"):
+        client = get_host_from_hostname(DUT_HOSTNAME)
+        setup_cmd = client.run_command(
+            f"{RUN_DUT_SETUP_CMD} {DPDK_DUT_PCIE_ADDR}",
+            pty=True,
+            print_command=dut_log_file,
+        )
+        setup_cmd.watch(stdout=dut_log_file, stderr=dut_log_file)
+        del client
+    console.log("[green]Done running setup")
+
+
+async def enso_experiments(
+    data_dir: Path,
+    load_bitstream: bool,
+    lat: bool,
+    iterations: int,
+    sync: bool,
 ) -> list[Experiment]:
     skip_config = not load_bitstream
 
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    dut_nic = EnsoNic(
-        ENSO_DUT_FPGA_ID,
-        ENSO_PATH,
-        host_name=DUT_HOSTNAME,
-        verbose=True,
-        log_file=dut_log_file,
-        load_bitstream=load_bitstream,
-        skip_config=skip_config,
-        latency_opt=lat,
+    if sync:
+        with console.status("Setting up remote repos..."):
+            hostname_paths = {
+                DUT_HOSTNAME: DUT_ENSO_EVAL_PATH,
+                PKTGEN_HOSTNAME: PKTGEN_ENSO_EVAL_PATH,
+            }
+            hostname_logs: dict[str, TextIO] = {
+                DUT_HOSTNAME: dut_log_file,
+                PKTGEN_HOSTNAME: pktgen_log_file,
+            }
+            await update_remote_repos(hostname_paths, hostname_logs)
+            await setup_remote_repos(hostname_paths, hostname_logs)
+        console.log("[green]Done setting up remote repos")
+    else:
+        console.log("[orange1]Skipping remote repos sync")
+
+    load_dut_nic_task = asyncio.create_task(
+        load_dut_nic(dut_log_file, load_bitstream, skip_config, lat)
     )
-    dut_nic.get_stats()
-    pktgen_nic = EnsoNic(
-        PKTGEN_ENSO_FPGA_ID,
-        ENSO_PATH,
-        host_name=PKTGEN_HOSTNAME,
-        verbose=True,
-        log_file=pktgen_log_file,
-        load_bitstream=load_bitstream,
-        skip_config=skip_config,
+    load_pktgen_task = asyncio.create_task(
+        load_pktgen(pktgen_log_file, load_bitstream, skip_config)
     )
 
-    pktgen = EnsoGen(
-        pktgen_nic,
-        multicore=True,
-        verbose=True,
-        check_tx_rate=True,
-        pcie_addr=PKTGEN_PCIE_ADDR_ENSO,
-        log_file=pktgen_log_file,
-    )
+    dut_nic = await load_dut_nic_task
 
-    # Run setup.
-    ssh_client = get_ssh_client(DUT_HOSTNAME)
-    setup_cmd = remote_command(
-        ssh_client, RUN_SETUP_CMD, pty=True, print_command=True
-    )
-    watch_command(setup_cmd, stdout=dut_log_file, stderr=dut_log_file)
+    run_setup_task = asyncio.create_task(run_setup(dut_log_file))
 
-    ssh_client.close()
-    del ssh_client
+    pktgen = await load_pktgen_task
+    await run_setup_task
 
     lat_prefix = "_lat" if lat else ""
 
     experiments: list[Experiment] = [
-        PcieBwExperiment(
-            "Enso PCIe bandwidth",
-            iterations=1,
-            base_save_name=data_dir / Path(f"enso{lat_prefix}_pcie_bw.csv"),
-            dut=EnsoEchoDut(
-                dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
-            pktgen=pktgen,
-            pkt_sizes=[64],
-            nb_cores=[1, 2, 4, 8],
-            queues_per_core=[4],
-            cpu_clocks=[max_clock],
-            loads=[100_000_000_000],
-            target_duration=30,
-        ),
         ThroughputExperiment(
-            "Enso throughput vs. cores",
+            "Ensō throughput vs. cores",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
             dut=EnsoEchoDut(
@@ -1197,24 +1302,8 @@ def enso_experiments(
             ddio_ways=[DEFAULT_NB_DDIO_WAYS],
             precision=100_000_000,
         ),
-        # ThroughputExperiment(
-        #     "Enso throughput vs. cycles",
-        #     iterations=iterations,
-        #     save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
-        #     dut=EnsoEchoDut(
-        #         dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
-        #     ),
-        #     pktgen=pktgen,
-        #     pkt_sizes=[64, 1518],
-        #     nb_cores=[1],
-        #     queues_per_core=[4],
-        #     cpu_clocks=[max_clock],
-        #     nb_cycles=nb_cycles,
-        #     ddio_ways=[DEFAULT_NB_DDIO_WAYS],
-        #     precision=100_000_000,
-        # ),
         ThroughputExperiment(
-            "Enso throughput vs. pkt queues",
+            "Ensō throughput vs. ensō pipes",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
             dut=EnsoEchoDut(
@@ -1230,7 +1319,7 @@ def enso_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Enso throughput vs. pkt queues (2 cores)",
+            "Ensō throughput vs. ensō pipes (2 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
             dut=EnsoEchoDut(
@@ -1246,7 +1335,7 @@ def enso_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Enso throughput vs. pkt queues (4 cores)",
+            "Ensō throughput vs. ensō pipes (4 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
             dut=EnsoEchoDut(
@@ -1262,7 +1351,7 @@ def enso_experiments(
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Enso throughput vs. pkt queues (8 cores)",
+            "Ensō throughput vs. ensō pipes (8 cores)",
             iterations=iterations,
             save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
             dut=EnsoEchoDut(
@@ -1278,7 +1367,7 @@ def enso_experiments(
             precision=100_000_000,
         ),
         LatencyExperiment(
-            "Enso RTT vs. load",
+            "Ensō RTT vs. load",
             iterations=1,
             base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
             dut=EnsoEchoDut(
@@ -1293,7 +1382,7 @@ def enso_experiments(
             always_save=True,
         ),
         LatencyExperiment(  # HACK
-            "Enso RTT vs. load LAT",
+            "Ensō RTT vs. load LAT",
             iterations=1,
             base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
             dut=EnsoEchoDut(
@@ -1308,7 +1397,7 @@ def enso_experiments(
             always_save=True,
         ),
         LatencyExperiment(
-            "Enso (desc per pkt) RTT vs. load",
+            "Ensō (desc per pkt) RTT vs. load",
             iterations=1,
             base_save_name=(
                 data_dir / Path(f"enso{lat_prefix}_desc_per_pkt_hist.csv")
@@ -1328,7 +1417,7 @@ def enso_experiments(
             always_save=True,
         ),
         ThroughputExperiment(
-            "Enso Maglev throughput (1000, 1048576)",
+            "Ensō Maglev throughput (1000, 1048576)",
             iterations=iterations,
             save_name=(
                 data_dir
@@ -1351,7 +1440,7 @@ def enso_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            "Enso Maglev throughput (1000, 16)",
+            "Ensō Maglev throughput (1000, 16)",
             iterations=iterations,
             save_name=(
                 data_dir
@@ -1373,28 +1462,27 @@ def enso_experiments(
             precision=100_000_000,
             pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
-        ThroughputExperiment(
-            "Enso throughput vs. clock frequency",
-            iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+        PcieBwExperiment(
+            "Ensō PCIe bandwidth",
+            iterations=1,
+            base_save_name=data_dir / Path(f"enso{lat_prefix}_pcie_bw.csv"),
             dut=EnsoEchoDut(
                 dut_nic, ENSO_DUT_PCIE_ADDR, log_file=dut_log_file
             ),
             pktgen=pktgen,
-            pkt_sizes=pkt_sizes,
-            nb_cores=[1],
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
             queues_per_core=[4],
-            cpu_clocks=cpu_clocks,
-            nb_cycles=[0],
-            ddio_ways=[DEFAULT_NB_DDIO_WAYS],
-            precision=100_000_000,
+            cpu_clocks=[max_clock],
+            loads=[100_000_000_000],
+            target_duration=30,
         ),
     ]
 
     if not lat:
         experiments.append(
             ThroughputExperiment(
-                "Enso (many dsc queues) throughput vs. pkt queues",
+                "Ensō (many dsc queues) throughput vs. ensō pipes",
                 iterations=iterations,
                 save_name=(
                     data_dir / Path("enso_mult_dsc_queue_throughput.csv")
@@ -1416,46 +1504,43 @@ def enso_experiments(
     return experiments
 
 
-def dpdk_experiments(
-    data_dir: Path, load_bitstream: bool, dpdk_type: str
+async def dpdk_experiments(
+    data_dir: Path,
+    load_bitstream: bool,
+    dpdk_type: str,
+    iterations: int,
+    sync: bool,
 ) -> list[Experiment]:
     skip_config = not load_bitstream
 
     dut_log_file = open(DUT_LOG_FILE, "a")
     pktgen_log_file = open(PKTGEN_LOG_FILE, "a")
 
-    pktgen_nic = EnsoNic(
-        PKTGEN_DPDK_FPGA_ID,
-        ENSO_PATH,
-        host_name=PKTGEN_HOSTNAME,
-        verbose=True,
-        log_file=pktgen_log_file,
-        load_bitstream=load_bitstream,
-        skip_config=skip_config,
+    if sync:
+        with console.status("Setting up remote repos..."):
+            hostname_paths = {PKTGEN_HOSTNAME: PKTGEN_ENSO_EVAL_PATH}
+            hostname_logs: dict[str, TextIO] = {
+                PKTGEN_HOSTNAME: pktgen_log_file
+            }
+            await update_remote_repos(hostname_paths, hostname_logs)
+            await setup_remote_repos(hostname_paths, hostname_logs)
+        console.log("[green]Done setting up remote repos")
+    else:
+        console.log("[orange1]Skipping remote repos sync")
+
+    run_setup_task = asyncio.create_task(run_setup(dut_log_file))
+
+    load_pktgen_task = asyncio.create_task(
+        load_pktgen(pktgen_log_file, load_bitstream, skip_config)
     )
 
-    # We use a fixed large number of flows to make good use of RSS. This makes
-    # sure that we are being generous to DPDK.
+    await run_setup_task
+    pktgen = await load_pktgen_task
+
+    # We use a fixed large number of flows to make good use of RSS. This is
+    # generous to DPDK since it ensures good distribution among queues with
+    # RSS.
     nb_dst = 1024
-
-    pktgen = EnsoGen(
-        pktgen_nic,
-        multicore=True,
-        verbose=True,
-        check_tx_rate=True,
-        pcie_addr=PKTGEN_PCIE_ADDR_DPDK,
-        log_file=pktgen_log_file,
-    )
-
-    # Run setup.
-    ssh_client = get_ssh_client(DUT_HOSTNAME)
-    setup_cmd = remote_command(
-        ssh_client, RUN_SETUP_CMD, pty=True, print_command=True
-    )
-    watch_command(setup_cmd, stdout=dut_log_file, stderr=dut_log_file)
-
-    ssh_client.close()
-    del ssh_client
 
     experiments: list[Experiment] = [
         PcieBwExperiment(
@@ -1553,40 +1638,6 @@ def dpdk_experiments(
             always_save=True,
             pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
-        ThroughputExperiment(
-            "DPDK throughput vs. cycles",
-            iterations=iterations,
-            save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
-            dut=DpdkEchoDut(
-                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
-            pktgen=pktgen,
-            pkt_sizes=pkt_sizes,
-            nb_cores=[1],
-            queues_per_core=[1],
-            cpu_clocks=[max_clock],
-            nb_cycles=nb_cycles,
-            ddio_ways=[DEFAULT_NB_DDIO_WAYS],
-            precision=100_000_000,
-            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
-        ),
-        ThroughputExperiment(
-            "DPDK throughput vs. clock frequency",
-            iterations=iterations,
-            save_name=data_dir / Path(f"dpdk_{dpdk_type}_throughput.csv"),
-            dut=DpdkEchoDut(
-                DUT_HOSTNAME, DPDK_DUT_PCIE_ADDR, log_file=dut_log_file
-            ),
-            pktgen=pktgen,
-            pkt_sizes=[64, 1024, 1518],
-            nb_cores=[1],
-            queues_per_core=[1],
-            cpu_clocks=cpu_clocks,
-            nb_cycles=[0],
-            ddio_ways=[DEFAULT_NB_DDIO_WAYS],
-            precision=100_000_000,
-            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
-        ),
     ]
 
     return experiments
@@ -1603,13 +1654,13 @@ def dpdk_experiments(
 @click.option(
     "--dpdk",
     type=click.Choice(["e810"], case_sensitive=False),
-    help="Run experiments for DPDK instead of Enso.",
+    help="Run experiments for DPDK instead of Ensō.",
 )
 @click.option(
     "--lat/--tpt",
     default=False,
     show_default=True,
-    help="Throughput/Latency optimized (for Enso only)",
+    help="Throughput/Latency optimized (for Ensō only)",
 )
 @click.option(
     "--filter",
@@ -1617,13 +1668,48 @@ def dpdk_experiments(
     multiple=True,
     help="Filter experiments by name. Multiple filters are treated as OR.",
 )
-def main(data_dir, load_bitstream, dpdk, lat, filter):
+@click.option(
+    "--iters",
+    "-i",
+    type=int,
+    default=1,
+    show_default=True,
+    help="Number of iterations to run each experiment.",
+)
+@click.option(
+    "--config-file",
+    "-c",
+    type=click.Path(exists=True),
+    default="experiment_config.toml",
+    show_default=True,
+    help="Path to config file.",
+)
+@click.option(
+    "--sync/--no-sync",
+    default=True,
+    show_default=True,
+    help="Enable/Disable remote repos sync.",
+)
+def main(
+    data_dir, load_bitstream, dpdk, lat, filter, iters, config_file, sync
+):
     data_dir = Path(data_dir)
 
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    with open(config_file, "rb") as f:
+        config = tomli.load(f)
+
+    set_constants(config)
+
     if dpdk is not None:
-        experiments = dpdk_experiments(data_dir, load_bitstream, dpdk)
+        experiments = asyncio.run(
+            dpdk_experiments(data_dir, load_bitstream, dpdk, iters, sync)
+        )
     else:
-        experiments = enso_experiments(data_dir, load_bitstream, lat)
+        experiments = asyncio.run(
+            enso_experiments(data_dir, load_bitstream, lat, iters, sync)
+        )
 
     exp_tracker = ExperimentTracker()
 

@@ -1,10 +1,18 @@
 
 # Ensō Evaluation
 
-You need three machines to run the experiments.
+Here you will find the scripts and instructions to run the experiments in Ensō's evaluation.
+
+You need two or three machines to run the experiments.
 - **DUT:** This is the machine with the "design under test."
 - **Packet Generator:** This is the machine that will generate traffic and receive it back from the DUT.
-- **Client:** This is the machine that will run the experiment script. For instance, this can be your laptop.
+- **Client:** This is the machine that will run the experiment script. It may be any of the other two machines or, for instance, your laptop.
+
+## Dependencies
+
+Both the DUT and Packet Generator machines should be able to run Ensō. Refer to Ensō's [README](enso/README.md#dependencies) for its dependencies. In addition, the client machine should have `python3.9` or later installed as well as `rsync` and `ssh`.
+
+If Python3.9 or later is not available in your operating system, you may install the latest python through [homebrew](https://brew.sh/) or [pyenv](https://github.com/pyenv/pyenv).
 
 ## Configurations
 
@@ -16,9 +24,9 @@ We run experiments under two configurations:
 
 We use configuration 1 to profile Ensō and configuration 2 to profile the E810.
 
-## Connectivity
+## SSH Connectivity
 
-You should be able to access both the DUT and the Packet Generator machines from the Client machine using SSH without password. The experiment script does not support SSH Agent so you must make sure that you specify the complete configuration in the `~/.ssh/config` file in the client machine. For example:
+You should be able to access both the DUT and the Packet Generator machines from the Client machine using key-based SSH with a passwordless key. The experiment script does not support SSH Agent so you must make sure that you specify the complete configuration in the `~/.ssh/config` file in the client machine. For example:
 
 ```
 Host host_1
@@ -32,52 +40,54 @@ Host host_2
     IdentityFile ~/.ssh/id_rsa
 ```
 
-You will use the host name defined in the `~/.ssh/config` file to specify the DUT and Packet Generator machines in the experiment script (`host_1` and `host_2` in the example above).
+You will use the host name defined in the `~/.ssh/config` file to specify the DUT and Packet Generator machines in the experiment script (In the example above that would be `host_1` and `host_2`).
 
 ## Setup
 
-### DUT and Packet Generator Machines
+Once you have all the required dependencies and SSH connectivity setup to all machines. You can automatically setup the experiment environment by running the `setup.sh` script in the **client** machine.
 
-You should setup the DUT and Packet Generator machines in the same way. Make sure that each machine has a copy of the ensō repository and follow the setup instructions in the README file.
-
-### Client Machine
-
-In the client machine, install the Ensō frontend by running:
+The script can take as argument either a path to the bitstream to be used in the experiments or `download` to automatically download the appropriate bitstream. For example:
 
 ```bash
-cd <path to enso repo in the client machine>
-python3 -m pip install -e frontend
+./setup.sh download
 ```
 
-Also make sure to install the requirements in the client machine:
+The script will also automatically install the dependencies needed in client machine and pre-populate the `experiment_config.toml` configuration file.
+
+After running the script you should edit the `experiment_config.toml` file to specify the host names of the DUT and Packet Generator machines as well as other details about the environment such as PCIe addresses for the different devices as well as the USB address used to program the FPGA. (We refer to this as FPGA ID in the configuration file.)
+
+## Running Experiments
+
+After you have edited the configuration file to reflect your environment, you can now use the `experiment.py` script to run the experiments.
+
+The script will automatically copy the repository to the DUT and Packet Generator machines, run the setup on these machines, and run the experiments. It is also able to automatically restart from where it left off in case it is interrupted.
+
+### Profiling Ensō (Configuration 1)
+
+To run the experiments with Ensō, make sure that the testbed is set to configuration 1 (Stratix 10 to Stratix 10) and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script without any options. You should specify a path in the client machine to save the results from the experiments. For instance, you may run:
 
 ```bash
-python3 -m install -r requirements.txt
+python3 experiment.py ~/reviewer_X/data
 ```
 
-### Run setup script
+This will run the experiments and save the results in the `~/reviewer_X/data` directory.
 
-Before running the experiments, you may want to run the `setup.sh` script manually on both the DUT and Packet Generator machines to make sure everything compiles and that no other error occurs. You can run the script as follows:
+### Profiling the E810 (Configuration 2)
+
+To run the experiments with the E810, make sure that the testbed is set to configuration 2 (Stratix 10 to E810) and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one with configuration 1). For instance, you may run:
 
 ```bash
-cd <path to enso repo in the DUT or Packet Generator machine>
-./setup.sh
+python3 experiment.py ~/reviewer_X/data --dpdk e810
 ```
 
-## Running
+This will run the experiments and save the results in the `~/reviewer_X/data` directory.
 
-FIXME: The experiment script currently has some hardcoded values that need to be changed before running.
+### Running multiple iterations
 
-To run the experiments with Ensō (configuration 1), run the following command:
-
-```bash
-python3 experiment.py <out_data_dir>
-```
-
-To run the experiments with the E810 (configuration 2), run the following command:
+You may also specify the number of iterations to run each experiment by using the `--iters` option. For example, to run each experiment 10 times, run:
 
 ```bash
-python3 experiment.py <out_data_dir> --dpdk e810
+python3 experiment.py <out_data_dir> --iters 10
 ```
 
 ### Logs

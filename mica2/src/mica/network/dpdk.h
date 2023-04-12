@@ -106,6 +106,7 @@ class DPDK : public PacketIOInterface {
     // Values copied from Port.
     rte_ether_addr mac_addr;
     uint32_t ipv4_addr;
+    uint16_t numa_id;
 
     // UDP port for flow direction.
     uint16_t udp_port;
@@ -150,7 +151,6 @@ class DPDK : public PacketIOInterface {
 
     rte_ether_addr mac_addr;
     uint32_t ipv4_addr;
-    uint16_t numa_id;
 
     uint16_t max_queue_count;
     uint16_t next_available_queue_id;

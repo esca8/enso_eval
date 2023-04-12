@@ -167,8 +167,8 @@ int main(int argc, char const* argv[]) {
 
       l3_hdr->tot_len = htons(payload_size + sizeof(*l3_hdr) + sizeof(*l4_hdr));
 
-      pkt_hdr.len = sizeof(*l2_hdr) + 4 + sizeof(*l3_hdr) + sizeof(*l4_hdr) +
-                    payload_size;
+      pkt_hdr.len =
+          sizeof(*l2_hdr) + sizeof(*l3_hdr) + sizeof(*l4_hdr) + payload_size;
       pkt_hdr.caplen = pkt_hdr.len;
 
       l4_hdr->dest = htons(80);

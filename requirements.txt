@@ -1,7 +1,7 @@
 click
 enso-nic
 matplotlib
-netexp==0.1.16
+netexp==0.1.17
 numpy
 pandas
 paramiko

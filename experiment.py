@@ -65,11 +65,9 @@ def set_constants(config: dict):
     global RUN_DPDK_ECHO_CMD
     global RUN_DUT_SETUP_CMD
     global RUN_ENSO_SETUP_CMD
-    RUN_ENSO_ECHO_CMD = (
-        f"sudo {DUT_ENSO_PATH}/build/software/examples/new_echo"
-    )
+    RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     RUN_ENSO_ECHO_EVENT_CMD = (
-        f"sudo {DUT_ENSO_PATH}/build/software/examples/new_echo_event"
+        f"sudo {DUT_ENSO_PATH}/build/software/examples/echo_event"
     )
     RUN_DPDK_ECHO_CMD = (
         f"sudo {DUT_ENSO_EVAL_PATH}/NormanBaseline/build/bin/server"

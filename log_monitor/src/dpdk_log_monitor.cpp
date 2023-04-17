@@ -22,7 +22,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "log_aggregator.hpp"
+#include "log_monitor.hpp"
 
 // Uncomment to save extended stats.
 // #define SAVE_STATS
@@ -228,10 +228,10 @@ static int lcore_work(void* arg) {
   uint32_t nb_queues = global_parsed_args.q_per_core;
   uint32_t nb_streams = global_parsed_args.nb_streams;
 
-  LogAggregator log_aggregator(global_parsed_args.regex_filename, nb_streams);
-  int ret = log_aggregator.setup();
+  LogMonitor log_monitor(global_parsed_args.regex_filename, nb_streams);
+  int ret = log_monitor.setup();
   if (ret) {
-    rte_exit(EXIT_FAILURE, "Issue setting up log aggregator : \"%s\"\n",
+    rte_exit(EXIT_FAILURE, "Issue setting up log monitor : \"%s\"\n",
              rte_strerror(ret));
   }
 
@@ -266,7 +266,7 @@ static int lcore_work(void* arg) {
         uint8_t* buf = rte_pktmbuf_mtod_offset(bufs[i], uint8_t*, 0);
         uint32_t len = rte_pktmbuf_pkt_len(bufs[i]);
 
-        nb_matches += log_aggregator.lookup(buf, len, q_offset);
+        nb_matches += log_monitor.lookup(buf, len, q_offset);
       }
 
       uint16_t buf;

@@ -30,8 +30,8 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifndef LOG_AGGREGATOR_SRC_BUILD_REGEX_DATABASE_HPP_
-#define LOG_AGGREGATOR_SRC_BUILD_REGEX_DATABASE_HPP_
+#ifndef LOG_MONITOR_SRC_BUILD_REGEX_DATABASE_HPP_
+#define LOG_MONITOR_SRC_BUILD_REGEX_DATABASE_HPP_
 
 #include <hs/hs.h>
 
@@ -40,4 +40,4 @@
 int databasesFromFile(const std::string &filename, hs_database_t **db_streaming,
                       hs_database_t **db_block);
 
-#endif  // LOG_AGGREGATOR_SRC_BUILD_REGEX_DATABASE_HPP_
+#endif  // LOG_MONITOR_SRC_BUILD_REGEX_DATABASE_HPP_

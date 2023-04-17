@@ -42,7 +42,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "log_aggregator.hpp"
+#include "log_monitor.hpp"
 
 void print_buf(void* buf, const uint32_t nb_cache_lines) {
   for (uint32_t i = 0; i < nb_cache_lines * 64; i++) {
@@ -120,19 +120,19 @@ void check_time(const std::string regex_filename,
   }
 
   for (uint32_t i = 0; i < nb_reps; ++i) {
-    LogAggregator log_aggregator(regex_filename, nb_streams);
+    LogMonitor log_monitor(regex_filename, nb_streams);
 
-    int ret = log_aggregator.setup();
+    int ret = log_monitor.setup();
     if (ret) {
-      rte_exit(EXIT_FAILURE, "Issue setting up log aggregator\n");
+      rte_exit(EXIT_FAILURE, "Issue setting up log monitor\n");
     }
 
     auto begin = std::chrono::steady_clock::now();
     for (uint64_t j = 0; j < nb_trials; ++j) {
       for (uint64_t k = 0; k < nb_streams; ++k) {
-        ret = log_aggregator.lookup(buffers[k], buffer_size, k);
+        ret = log_monitor.lookup(buffers[k], buffer_size, k);
         if (unlikely(ret < 0)) {
-          rte_exit(EXIT_FAILURE, "Issue looking up log aggregator\n");
+          rte_exit(EXIT_FAILURE, "Issue looking up log monitor\n");
         }
         nb_matches += ret;
       }

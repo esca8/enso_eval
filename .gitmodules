@@ -1,6 +1,3 @@
-[submodule "NormanBaseline"]
-	path = NormanBaseline
-	url = git@github.com:NAtre/NormanBaseline.git
 [submodule "tools/ddio-bench"]
 	path = tools/ddio-bench
 	url = https://github.com/hsadok/ddio-bench.git

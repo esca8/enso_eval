@@ -70,7 +70,7 @@ def set_constants(config: dict):
         f"sudo {DUT_ENSO_PATH}/build/software/examples/echo_event"
     )
     RUN_DPDK_ECHO_CMD = (
-        f"sudo {DUT_ENSO_EVAL_PATH}/NormanBaseline/build/bin/server"
+        f"sudo {DUT_ENSO_EVAL_PATH}/dpdk_echo/build_release/bin/dpdk_echo"
     )
     RUN_DUT_SETUP_CMD = f"{DUT_ENSO_EVAL_PATH}/dut_setup.sh"
 

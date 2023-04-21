@@ -43,22 +43,38 @@ if sys.version_info < (3, 9, 0):
     raise RuntimeError("Python 3.9 or a more recent version is required.")
 
 
-def set_constants(config: dict):
+def set_constants(config_file: Path):
     """Set constants for the experiments."""
+
+    with open(config_file, "rb") as f:
+        config = tomli.load(f)
+
     global DUT_HOSTNAME
     global PKTGEN_HOSTNAME
     DUT_HOSTNAME = config["hosts"]["dut"]
     PKTGEN_HOSTNAME = config["hosts"]["pktgen"]
+
+    if len(DUT_HOSTNAME) == 0:
+        raise RuntimeError(f"Must define hosts.dut in {config_file}")
+
+    if len(PKTGEN_HOSTNAME) == 0:
+        raise RuntimeError(f"Must define hosts.pktgen in {config_file}")
 
     global PKTGEN_ENSO_EVAL_PATH
     global PKTGEN_ENSO_PATH
     PKTGEN_ENSO_EVAL_PATH = config["paths"]["pktgen_path"]
     PKTGEN_ENSO_PATH = f"{PKTGEN_ENSO_EVAL_PATH}/enso"
 
+    if len(PKTGEN_ENSO_EVAL_PATH) == 0:
+        raise RuntimeError(f"Must define paths.pktgen_path in {config_file}")
+
     global DUT_ENSO_EVAL_PATH
     global DUT_ENSO_PATH
     DUT_ENSO_EVAL_PATH = config["paths"]["dut_path"]
     DUT_ENSO_PATH = f"{DUT_ENSO_EVAL_PATH}/enso"
+
+    if len(DUT_ENSO_EVAL_PATH) == 0:
+        raise RuntimeError(f"Must define paths.dut_path in {config_file}")
 
     global RUN_ENSO_ECHO_CMD
     global RUN_ENSO_ECHO_EVENT_CMD
@@ -99,6 +115,14 @@ def set_constants(config: dict):
     global ENSO_DUT_FPGA_ID
     ENSO_DUT_PCIE_ADDR = config["devices"]["enso_dut_pcie"]
     ENSO_DUT_FPGA_ID = config["devices"]["dut_fpga_id"]
+
+    if len(ENSO_DUT_PCIE_ADDR) == 0:
+        raise RuntimeError(
+            f"Must define devices.enso_dut_pcie in {config_file}"
+        )
+
+    if len(ENSO_DUT_FPGA_ID) == 0:
+        raise RuntimeError(f"Must define devices.dut_fpga_id in {config_file}")
 
     global DPDK_MEM_CHANNELS
     global DPDK_DUT_PCIE_ADDR
@@ -1704,10 +1728,7 @@ def main(
 
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    with open(config_file, "rb") as f:
-        config = tomli.load(f)
-
-    set_constants(config)
+    set_constants(config_file)
 
     if dpdk is not None:
         experiments = asyncio.run(

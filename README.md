@@ -13,7 +13,7 @@ You need two or three machines to run the experiments.
 
 ### Dependencies
 
-Both the DUT and Packet Generator machines should be able to run Ensō. Refer to Ensō's [Setup](https://crossroadsfpga.github.io/enso/getting_started/) for its dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
+Both the DUT and Packet Generator machines should be able to run Ensō. Refer to [Ensō's Setup](https://crossroadsfpga.github.io/enso/getting_started/) for its dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
 
 In addition, the client machine should have `python3.9` or later installed as well as `rsync` and `ssh`. These are **not** automatically installed by the experiment script.
 
@@ -33,7 +33,7 @@ We use configuration 1 to profile Ensō and configuration 2 to profile the E810.
 
 ### SSH Connectivity
 
-You should be able to access both the DUT and the Packet Generator machines from the Client machine using key-based SSH with a passwordless key. The experiment script does not support SSH Agent so you must make sure that you specify the `IdentityFile` in the `~/.ssh/config` file in the client machine. For example:
+You should be able to access both the DUT and the Packet Generator machines from the Client machine using key-based SSH with a **passwordless key**. The experiment script does not support SSH Agent so you must make sure that you specify the `IdentityFile` in the `~/.ssh/config` file in the client machine. For example:
 
 ```
 Host host_a
@@ -51,7 +51,7 @@ You will use the host name defined in the `~/.ssh/config` file to specify the DU
 
 ### Setup
 
-Once you have all the required client dependencies and SSH connectivity setup to all machines you are ready to setup the experiment environment. Start by cloning this repository in the **client** machine, if you haven't already:
+Once you have all the required client dependencies and SSH connectivity setup to all machines, you are ready to setup the experiment environment. Start by cloning this repository in the **client** machine, if you haven't already:
 
 ```bash
 git clone https://github.com/crossroadsfpga/enso_eval
@@ -90,14 +90,17 @@ enso <path to enso repo on pktgen host> --host <pktgen host> --fpga <fpga-id of 
 enso <path to enso repo on dut host> --host <dut host> --fpga <fpga-id of dut>
 ```
 
-You may run both commands at the same time in different terminal windows. Below is an explanation of the options used:
+You may run both commands at the same time in different terminal windows. Below is an explanation of the options used.
+
+To setup the Packet Generator machine's Ensō NIC:
 
 - `<path to enso repo on pktgen host>`: This is the path to the Ensō repository on the Packet Generator machine. This is the same as `paths.pktgen_path` in the `experiment_config.toml` file.
 - `--host <pktgen host>`: This specifies the host name of the Packet Generator machine as defined in the `~/.ssh/config` file. This is the same as `hosts.pktgen` in the `experiment_config.toml` file.
 - `--fpga <fpga-id of pktgen>`: This specifies the FPGA ID to use on the Packet Generator machine. This is the same as `devices.enso_pktgen_fpga_id` in the `experiment_config.toml` file.
 - `--fallback-queues 4`: This specifies the number of fallback queues to use to receive packets back in EnsōGen. Fallback queues are used to send packets that do not match any rule in the Ensō NIC's flow table. Using fallback queues ensure that EnsōGen will receive any packet that arrives at the host's Ensō NIC.
 - `--enable-rr`: Fallback queues work using RSS by default. This option enables round-robin scheduling of fallback queues. This ensures that EnsōGen will receive back an even distribution of packets among its pipes, regardless of the workload.
-----
+
+To setup the DUT machine's Ensō NIC:
 - `<path to enso repo on dut host>`: This is the path to the Ensō repository on the DUT machine. This is the same as `paths.dut_path` in the `experiment_config.toml` file.
 - `--host <dut host>`: This specifies the host name of the DUT machine as defined in the `~/.ssh/config` file. This is the same as `hosts.dut` in the `experiment_config.toml` file.
 - `--fpga <fpga-id of dut>`: This specifies the FPGA ID to use on the DUT machine. This is the same as `devices.dut_fpga_id` in the `experiment_config.toml` file.

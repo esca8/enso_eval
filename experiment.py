@@ -178,7 +178,7 @@ async def update_remote_repos(
 
         subprocess.run(rsync_cmd, stdout=log, stderr=log)
 
-        bitstream_path = "enso/scripts/alt_ehipc2_hw.sof"
+        bitstream_path = "enso/scripts/enso_s10mx.sof"
 
         # Also sync the bitstream.
         rsync_cmd = [

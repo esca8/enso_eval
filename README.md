@@ -164,13 +164,13 @@ This will run the experiments and save the results in the `~/data` directory.
 
 ### Profiling the E810 (Configuration 2)
 
-To run the experiments with the E810 NIC, make sure that the testbed is set to configuration 2 (Stratix 10 to E810)[^2] and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one with configuration 1). For instance, you may run:
+To run the experiments with the E810 NIC, make sure that the testbed is set to configuration 2 (Stratix 10 to E810)[^3] and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one with configuration 1). For instance, you may run:
 
 ```bash
 python3 experiment.py ~/data --dpdk e810
 ```
 
-[^2]: Note that this may require physical changes to the testbed.
+[^3]: Note that this may require physical changes to the testbed.
 
 This will run the experiments and save the results in the `~/data` directory.
 

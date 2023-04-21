@@ -1682,8 +1682,23 @@ async def dpdk_experiments(
     show_default=True,
     help="Enable/Disable remote repos sync.",
 )
+@click.option(
+    "--setup-only",
+    is_flag=True,
+    help="Only run setup but don't run experiments.",
+    default=False,
+    show_default=True,
+)
 def main(
-    data_dir, load_bitstream, dpdk, lat, filter, iters, config_file, sync
+    data_dir,
+    load_bitstream,
+    dpdk,
+    lat,
+    filter,
+    iters,
+    config_file,
+    sync,
+    setup_only,
 ):
     data_dir = Path(data_dir)
 
@@ -1702,6 +1717,9 @@ def main(
         experiments = asyncio.run(
             enso_experiments(data_dir, load_bitstream, lat, iters, sync)
         )
+
+    if setup_only:
+        return
 
     exp_tracker = ExperimentTracker()
 

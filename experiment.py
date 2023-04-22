@@ -1176,29 +1176,11 @@ async def enso_experiments(
     load_bitstream: bool,
     lat: bool,
     iterations: int,
-    sync: bool,
+    dut_log_file: TextIO,
+    pktgen_log_file: TextIO,
     config: dict[str, Any],
 ) -> list[Experiment]:
     skip_config = not load_bitstream
-
-    dut_log_file = open(config["logs"]["dut_log"], "a")
-    pktgen_log_file = open(config["logs"]["pktgen_log"], "a")
-
-    if sync:
-        with console.status("Setting up remote repos..."):
-            hostname_paths = {
-                config["hosts"]["dut"]: config["paths"]["dut_path"],
-                config["hosts"]["pktgen"]: config["paths"]["pktgen_path"],
-            }
-            hostname_logs: dict[str, TextIO] = {
-                config["hosts"]["dut"]: dut_log_file,
-                config["hosts"]["pktgen"]: pktgen_log_file,
-            }
-            await update_remote_repos(hostname_paths, hostname_logs)
-            await setup_remote_repos(hostname_paths, hostname_logs)
-        console.log("[green]Done setting up remote repos")
-    else:
-        console.log("[orange1]Skipping remote repos sync")
 
     load_dut_nic_task = asyncio.create_task(
         load_dut_nic(dut_log_file, load_bitstream, skip_config, lat, config)
@@ -1435,27 +1417,11 @@ async def dpdk_experiments(
     load_bitstream: bool,
     dpdk_type: str,
     iterations: int,
-    sync: bool,
+    dut_log_file: TextIO,
+    pktgen_log_file: TextIO,
     config: dict[str, Any],
 ) -> list[Experiment]:
     skip_config = not load_bitstream
-
-    dut_log_file = open(config["logs"]["dut_log"], "a")
-    pktgen_log_file = open(config["logs"]["pktgen_log"], "a")
-
-    if sync:
-        with console.status("Setting up remote repos..."):
-            hostname_paths = {
-                config["hosts"]["pktgen"]: config["paths"]["pktgen_path"]
-            }
-            hostname_logs: dict[str, TextIO] = {
-                config["hosts"]["pktgen"]: pktgen_log_file
-            }
-            await update_remote_repos(hostname_paths, hostname_logs)
-            await setup_remote_repos(hostname_paths, hostname_logs)
-        console.log("[green]Done setting up remote repos")
-    else:
-        console.log("[orange1]Skipping remote repos sync")
 
     run_setup_task = asyncio.create_task(run_setup(dut_log_file, config))
 
@@ -1571,6 +1537,24 @@ async def dpdk_experiments(
     return experiments
 
 
+async def set_remote_repos(
+    dut_log_file: TextIO,
+    pktgen_log_file: TextIO,
+    config: dict[str, Any],
+):
+    with console.status("Setting up remote repos..."):
+        hostname_paths = {
+            config["hosts"]["dut"]: config["paths"]["dut_path"],
+            config["hosts"]["pktgen"]: config["paths"]["pktgen_path"],
+        }
+        hostname_logs: dict[str, TextIO] = {
+            config["hosts"]["dut"]: dut_log_file,
+            config["hosts"]["pktgen"]: pktgen_log_file,
+        }
+        await update_remote_repos(hostname_paths, hostname_logs)
+        await setup_remote_repos(hostname_paths, hostname_logs)
+
+
 @click.command()
 @click.argument("data_dir")
 @click.option(
@@ -1642,21 +1626,42 @@ def main(
 
     config = set_constants(config_file)
 
+    dut_log_file = open(config["logs"]["dut_log"], "a")
+    pktgen_log_file = open(config["logs"]["pktgen_log"], "a")
+
+    if sync:
+        asyncio.run(set_remote_repos(dut_log_file, pktgen_log_file, config))
+        console.log("[green]Done setting up remote repos")
+    else:
+        console.log("[orange1]Skipping remote repos sync")
+
+    if setup_only:
+        return
+
     if dpdk is not None:
         experiments = asyncio.run(
             dpdk_experiments(
-                data_dir, load_bitstream, dpdk, iters, sync, config
+                data_dir,
+                load_bitstream,
+                dpdk,
+                iters,
+                dut_log_file,
+                pktgen_log_file,
+                config,
             )
         )
     else:
         experiments = asyncio.run(
             enso_experiments(
-                data_dir, load_bitstream, lat, iters, sync, config
+                data_dir,
+                load_bitstream,
+                lat,
+                iters,
+                dut_log_file,
+                pktgen_log_file,
+                config,
             )
         )
-
-    if setup_only:
-        return
 
     exp_tracker = ExperimentTracker()
 

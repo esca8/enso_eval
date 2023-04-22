@@ -265,9 +265,9 @@ Here is the summary of each claim, their associated figure in the paper, and the
 
 | Claim | Figure    | Experiment names in `experiment.py` |
 | ----- | --------- | ---------------------- |
-| #1 Ensō can reach full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) with a single core. | Figure 8  | - `"Ensō throughput vs. cores"` |
-| #2 Reactive notifications allow Ensō to reach 100&thinsp;Gbps but increase latency. | Figure 10 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (desc per pkt) RTT vs. load"` |
-| #3 Ensō's notification prefetching keeps the high-throughput benefits of reactive notifications while reducing the latency impact. | Figure 11 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (prefetching) RTT vs. load"` |
-| #4 Ensō scales to more than 1000 pipes with 4 cores but throughput drops with a single core when using more than 32 pipes with the most pessimistic workload. | Figure 12 | - `"Ensō throughput vs. ensō pipes"`<br/>- `"Ensō throughput vs. ensō pipes (2 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (4 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (8 cores)"`|
-| #5 Ensō can achieve 100&thinsp;Gbps throughput regardless of number of cores and packet sizes. | Figure 13 | - `"Ensō throughput vs. packet size"` |
-| #6 Our implementation of [Google's Maglev load balancer](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud) reaches 148.8&thinsp;Mpps with two cores for the cached and the SYN-Flood workload. | Figure 14 | - `"Ensō Maglev throughput (SYN flood)"`<br/>- `"Ensō Maglev throughput (Cached)"` |
+| **#1** Ensō can reach full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) with a single core. | Figure 8  | - `"Ensō throughput vs. cores"` |
+| **#2** Reactive notifications allow Ensō to reach 100&thinsp;Gbps but increase latency. | Figure 10 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (desc per pkt) RTT vs. load"` |
+| **#3** Ensō's notification prefetching keeps the high-throughput benefits of reactive notifications while reducing the latency impact. | Figure 11 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (prefetching) RTT vs. load"` |
+| **#4** Ensō scales to more than 1000 pipes with 4 cores but throughput drops with a single core when using more than 32 pipes with the most pessimistic workload. | Figure 12 | - `"Ensō throughput vs. ensō pipes"`<br/>- `"Ensō throughput vs. ensō pipes (2 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (4 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (8 cores)"`|
+| **#5** Ensō can achieve 100&thinsp;Gbps throughput regardless of number of cores and packet sizes. | Figure 13 | - `"Ensō throughput vs. packet size"` |
+| **#6** Our implementation of [Google's Maglev load balancer](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud) reaches 148.8&thinsp;Mpps with two cores for the cached and the SYN-Flood workload. | Figure 14 | - `"Ensō Maglev throughput (SYN flood)"`<br/>- `"Ensō Maglev throughput (Cached)"` |

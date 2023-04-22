@@ -1,19 +1,29 @@
 # Ensō Evaluation
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/crossroadsfpga/enso/osdi23ae/docs/assets/enso-white.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/crossroadsfpga/enso/osdi23ae/docs/assets/enso-black.svg">
+  <img align="right" width="200" alt="Enso" src="./docs/assets/enso-black.svg">
+</picture>
+
 Ensō is a high-performance streaming interface for NIC-application communication. Here you will find the scripts and instructions to run the experiments in the [OSDI '23](https://www.usenix.org/conference/osdi23) paper. We also include the applications modified to use Ensō that we use as part of the evaluation. Refer to the [Ensō repository](https://github.com/crossroadsfpga/enso/) for Ensō's source code and to the [Ensō documentation](https://crossroadsfpga.github.io/enso/) for more information on how to use Ensō for your own projects.
 
-## Getting Started
+The instructions are split into two sections. The [first section](#getting-started-instructions) gives instructions on how to setup the environment and manually run an experiment using an echo server. The [second section](#detailed-instructions) gives instructions on how to run the complete set of experiments.
+
+## Getting Started Instructions
 
 We now give instructions on how to setup the environment and run a simple echo server, feeding it packets generated from EnsōGen.
+
+### Testbed
 
 You need two or three machines to run the experiments.
 - **DUT:** This is the machine with the "design under test."
 - **Packet Generator:** This is the machine that will generate traffic and receive it back from the DUT.
-- **Client:** This is the machine that will run the experiment script. It may be the same as the packet generator machine or, for instance, your laptop.
+- **Client:** This is the machine that will run the experiment script and coordinate both the DUT and the Packet Generator machines. It may be the same as the Packet Generator machine or, for instance, your laptop.
 
 ### Dependencies
 
-Both the DUT and Packet Generator machines should be able to run Ensō. Refer to [Ensō's Setup](https://crossroadsfpga.github.io/enso/getting_started/) for its dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
+Both the DUT and Packet Generator machines should be able to run Ensō. Refer to [Ensō's Setup](https://crossroadsfpga.github.io/enso/getting_started/) for the system requirements and dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
 
 In addition, the client machine should have `python3.9` or later installed as well as `rsync` and `ssh`. These are **not** automatically installed by the experiment script.
 
@@ -70,54 +80,69 @@ The script will also automatically clone the Ensō repository, install some pyth
 
 After running the script you should edit the generated `experiment_config.toml` file to specify the host names of the DUT and Packet Generator machines as well as other details about the environment such as PCIe addresses and FPGA IDs. Refer to the comments on the configuration file itself for more details about each option that you need to configure.
 
-Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. Since running the complete set of experiments may take a long time (~20h), we recommend that you first run the `experiment.py` script with the `--setup-only` option to make sure that everything is setup correctly. For example:
+Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. Since running the complete set of automated experiments may take a long time (~20h), we recommend that you run the `experiment.py` script with the `--setup-only` option to skip the experiments and make sure that everything is setup correctly. For example:
 
 ```bash
 python3 experiment.py . --setup-only
 ```
 
+### Helper environment variables
+
+To avoid having to specify command line arguments for parameters that you already defined in the `experiment_config.toml` file, you can use the `set_constants.py` script to define helper environment variables based on the configuration file. We will use these variables in the next steps.
+
+To define the helper variables in your shell, run the command bellow in the **client** machine:
+
+```bash
+source <(python3 set_constants.py)
+```
+
 ### Running a simple echo experiment
 
-To get things started, we will show how to manually run an echo server on the DUT machine and feed it with packets generated using EnsōGen on the Packet Generator machine. This serves two purposes. The first it to get you familiar with how to run an application with Ensō. The second is to show that Ensō can sustain full 100Gbps line rate using a single core.
+To get things started, we will show how to manually run an echo server on the DUT machine and feed it with packets generated using EnsōGen on the Packet Generator machine. This serves two purposes. The first it to get you familiar with how to run an application with Ensō. The second is to verify the main claim that Ensō can sustain full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) using a single core.
 
 #### Loading the bitstream
 
-Start by using the `enso` command to load the bitstream and configure the Ensō NICs on both the DUT and Packet Generator machines. From the client machine, run:
+Start by using the newly installed `enso` command to load the bitstream and configure the Ensō NICs on both the DUT and Packet Generator machines. From the **client machine**, run:
 
 ```bash
-enso <path to enso repo on pktgen host> --host <pktgen host> --fpga <fpga-id of pktgen> --fallback-queues 4 --enable-rr
+enso $PKTGEN_ENSO_PATH --host $PKTGEN_HOSTNAME --fpga $PKTGEN_ENSO_FPGA_ID --fallback-queues 4 --enable-rr
 
-enso <path to enso repo on dut host> --host <dut host> --fpga <fpga-id of dut>
+enso $DUT_ENSO_PATH --host $DUT_HOSTNAME --fpga $ENSO_DUT_FPGA_ID
 ```
 
-You may run both commands at the same time in different terminal windows. Below is an explanation of the options used.
+You may run both commands at the same time in different terminal windows. Make sure to define the [helper environment variables](#helper-environment-variables) in each terminal window that you open by running `source <(python3 set_constants.py)`.
+
+Below is an explanation of the options used.
 
 To setup the Packet Generator machine's Ensō NIC:
 
-- `<path to enso repo on pktgen host>`: This is the path to the Ensō repository on the Packet Generator machine. This is the same as `paths.pktgen_path` in the `experiment_config.toml` file.
-- `--host <pktgen host>`: This specifies the host name of the Packet Generator machine as defined in the `~/.ssh/config` file. This is the same as `hosts.pktgen` in the `experiment_config.toml` file.
-- `--fpga <fpga-id of pktgen>`: This specifies the FPGA ID to use on the Packet Generator machine. This is the same as `devices.enso_pktgen_fpga_id` in the `experiment_config.toml` file.
+- `$PKTGEN_ENSO_PATH`: This is the path to the Ensō repository on the Packet Generator machine.
+- `--host $PKTGEN_HOSTNAME`: This specifies the host name of the Packet Generator machine as defined in the `~/.ssh/config` file (e.g., `host_a` or `host_b` in the [example above](#ssh-connectivity)).
+- `--fpga $PKTGEN_ENSO_FPGA_ID`: This specifies the FPGA ID to use on the Packet Generator machine.
 - `--fallback-queues 4`: This specifies the number of fallback queues to use to receive packets back in EnsōGen. Fallback queues are used to send packets that do not match any rule in the Ensō NIC's flow table. Using fallback queues ensure that EnsōGen will receive any packet that arrives at the host's Ensō NIC.
-- `--enable-rr`: Fallback queues work using RSS by default. This option enables round-robin scheduling of fallback queues. This ensures that EnsōGen will receive back an even distribution of packets among its pipes, regardless of the workload.
+- `--enable-rr`: Fallback queues work using RSS by default. This option enables round-robin scheduling of fallback queues, which ensures that EnsōGen will receive back an even distribution of packets among its pipes, regardless of the workload.
 
 To setup the DUT machine's Ensō NIC:
-- `<path to enso repo on dut host>`: This is the path to the Ensō repository on the DUT machine. This is the same as `paths.dut_path` in the `experiment_config.toml` file.
-- `--host <dut host>`: This specifies the host name of the DUT machine as defined in the `~/.ssh/config` file. This is the same as `hosts.dut` in the `experiment_config.toml` file.
-- `--fpga <fpga-id of dut>`: This specifies the FPGA ID to use on the DUT machine. This is the same as `devices.dut_fpga_id` in the `experiment_config.toml` file.
+- `$DUT_ENSO_PATH`: This is the path to the Ensō repository on the DUT machine.
+- `--host $DUT_HOSTNAME`: This specifies the host name of the DUT machine as defined in the `~/.ssh/config` file (e.g., `host_a` or `host_b` in the [example above](#ssh-connectivity)).
+- `--fpga $ENSO_DUT_FPGA_ID`: This specifies the FPGA ID to use on the DUT machine.
 
-After the commands finish running, you will be presented with a JTAG console. You can leave it open as we will use it to check statistics later.
+After the commands finish running, you will be presented with a JTAG console for both FPGAs. You can leave the consoles open as we will use them to check NIC statistics later.
 
 Before moving on, check if the FPGAs are listed as PCIe devices. You can do so by running `enso/scripts/list_enso_nics.sh` on both machines. If the FPGA is listed as a USB device but not as a PCIe device, you should reboot the machine and run the above command again for the corresponding machine.[^2]
 
-[^2]: Rebooting is only required the first time you load the FPGA after the server has been power cycled. Note that this is not the same as rebooting the machine.
+[^2]: Rebooting should only be required the first time you load the FPGA after the server has been power cycled. Note that this is not the same as rebooting the machine.
 
 #### Running the echo server and EnsōGen
 
-Now that both FPGAs are loaded and configured, you should run the echo server. To do so, run the following command:
+Now that both FPGAs are loaded and configured, you should run the echo server. To do so, run the following commands:
 
 ```bash
-ssh <dut host>
-cd <path to enso repo on dut host>
+# SSH to the DUT machine and bring the helper environment variables along.
+ssh -t $DUT_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
+
+# Run the echo server.
+cd $DUT_ENSO_PATH
 sudo ./build/software/examples/echo 1 2 0
 ```
 
@@ -128,24 +153,28 @@ After the echo server is running, you can run EnsōGen to send packets. You can 
 Start by sending 1000 packets:
 
 ```bash
-ssh <pktgen host>
-cd <path to enso repo on pktgen host>
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr <pktgen pcie address> --count 1000
+# SSH to the pktgen machine and bring the helper environment variables along.
+ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
+
+# Run EnsōGen.
+cd $PKTGEN_ENSO_PATH
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --count 1000
 ```
 
-Note that `100` is the sending rate in Gbps and `<pktgen pcie address>` is the same as `devices.dpdk_pktgen_pcie` in the `experiment_config.toml` file. The `--count` option specifies the number of packets to send. The pcap file name follows the format `<number of destinations>_<packet size>_<number of sources>_<number of packets>.pcap`. 64B is the minimum packet size and here we use a pcap with two destinations so that we can send packets to both pipes. EnsōGen will send the same pcap file repeatedly until the target number of packets is reached.
+Note that `100` is the sending rate in Gbps and `$PKTGEN_PCIE_ADDR_ENSO` is the same as `devices.dpdk_pktgen_pcie` in the `experiment_config.toml` file. The `--count` option specifies the number of packets to send. The pcap file name follows the format `<number of destinations>_<packet size>_<number of sources>_<number of packets>.pcap`. 64B is the minimum packet size and here we use a pcap with two destinations so that we can send packets to both pipes. EnsōGen will send the same pcap file repeatedly until the target number of packets is reached.
 
-After running the command above, you should see the echo server receiving 1000 packets and EnsōGen receiving them back. You can check the statistics on the JTAG console for both machines to see how the NIC counters have changed. Simply type `s` on each JTAG console to see the statistics. You should pay attention to two counters in particular: `IN_PKT` and `OUT_PKT`. (You may refer to the [Hardware Counter docs](https://crossroadsfpga.github.io/enso/hardware/counters/) for a description of each counter.)
+After running the command above, you should see the echo server receiving 1000 packets and EnsōGen receiving them back. You can check the statistics on the JTAG console for both machines to see how the NIC counters have changed. Simply type `s` on each JTAG console to see the statistics. You should pay attention to two counters in particular: `IN_PKT` and `OUT_PKT`. These show the number of packets that entered (RX) and left the NIC (TX). You may refer to the [Hardware Counter docs](https://crossroadsfpga.github.io/enso/hardware/counters/) for a description of each counter.
 
 You can also have EnsōGen send an unlimited number of packets by suppressing the `--count` option. This will send packets until you press `Ctrl+C` on the EnsōGen terminal. Let's use this to verify the throughput of the echo server:
 
 ```bash
-ssh <pktgen host>
-cd <path to enso repo on pktgen host>
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr <pktgen pcie address>
+ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
+
+cd $PKTGEN_ENSO_PATH
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO
 ```
 
-If your CPU is powerful enough, you should see that the echo server is sending and receiving packets at full 100Gbps line rate while using a single core! (You may run `htop` on both machines to check the CPU utilization.)
+If your CPU is powerful enough, you should see that the echo server is sending and receiving packets at full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) while using a single core! (You may run `htop` on both machines to check the CPU utilization.)
 
 You may now stop EnsōGen by pressing `Ctrl+C`. After EnsōGen stops, you can stop the echo server also by pressing `Ctrl+C`. The same is true for the two JTAG consoles.
 
@@ -153,11 +182,13 @@ You may now stop EnsōGen by pressing `Ctrl+C`. After EnsōGen stops, you can st
 
 Assuming that you have followed the previous instructions to configure [SSH connectivity](#ssh-connectivity) and to [setup the environment](#setup), you should be able to use the `experiment.py` script to run the experiments automatically.
 
-The script will automatically copy the repository to the DUT and Packet Generator machines, run the setup on these machines, and run the experiments. It is also able to automatically restart from where it left off in case it is interrupted.
+The `experiment.py` script will automatically copy the repository to the DUT and Packet Generator machines, run the setup on these machines, and run the experiments. It is also able to automatically restart from where it left off in case it is interrupted.
+
+Since many of the experiments measure zero-loss throughput (RFC 2544 methodology) every data point requires a binary search to find the maximum throughput without loss.
 
 ### Profiling Ensō (Configuration 1)
 
-To run the experiments with Ensō, make sure that the testbed is set to configuration 1 (Stratix 10 to Stratix 10) and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script without any options. You should specify a path in the client machine to save the results from the experiments. For instance, you may run:
+To run the experiments with Ensō, make sure that the testbed is set to [configuration 1](#configurations) (Stratix 10 to Stratix 10) and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script without any options. You should specify a path in the client machine to save the results from the experiments. For instance, you may run:
 
 ```bash
 python3 experiment.py ~/data
@@ -167,7 +198,7 @@ This will run the experiments and save the results in the `~/data` directory.
 
 ### Profiling the E810 (Configuration 2)
 
-To run the experiments with the E810 NIC, make sure that the testbed is set to configuration 2 (Stratix 10 to E810)[^3] and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one with configuration 1). For instance, you may run:
+To run the experiments with the E810 NIC, make sure that the testbed is set to [configuration 2](#configurations) (Stratix 10 to E810)[^3] and that the `experiment_config.toml` file reflects your environment. Then, run the `experiment.py` script with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one with configuration 1). For instance, you may run:
 
 ```bash
 python3 experiment.py ~/data --dpdk e810

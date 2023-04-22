@@ -1,8 +1,9 @@
-#!/usr/bin/env python3.9
+#!/usr/bin/env python3
 
 import csv
 import math
 import statistics
+import sys
 
 from collections import defaultdict
 from itertools import cycle
@@ -19,6 +20,10 @@ import numpy as np
 
 from pubplot import Document
 from pubplot.document_classes import usenix
+
+
+if sys.version_info < (3, 9, 0):
+    raise RuntimeError("Python 3.9 or a more recent version is required.")
 
 SYSTEM_NAME = "Ensō"
 SYSTEM_NAME_SHORT = "Ensō"
@@ -375,13 +380,11 @@ def __generic_plot_rate_vs_cores(
 
         rate_medians = []
         rate_errors = []
-        print(config_name)
         for nb_cores in nb_cores_list:
             if use_rates:
                 rates = rate_by_nb_cores[nb_cores]
             else:
                 rates = throughput_by_nb_cores[nb_cores]
-            print(nb_cores, rates)
 
             if len(rates) < 3:
                 warn("Not enough samples to calculate median and stddev")
@@ -407,7 +410,6 @@ def __generic_plot_rate_vs_cores(
             "label": label,
         }
 
-        print(config_summary)
         data.append(config_summary)
 
     sec_y_scal_factor = ((64 + 20) * 8) / 1e3
@@ -508,14 +510,12 @@ def __generic_plot_rate_vs_ddio_ways(
 
         rate_medians = []
         rate_errors = []
-        print(config_name)
 
         for ddio_ways in ddio_ways_list:
             if use_rates:
                 rates = rate_by_ddio_ways[ddio_ways]
             else:
                 rates = throughput_by_ddio_ways[ddio_ways]
-            print(ddio_ways, rates)
 
             rates.sort()
             rates = rates[1:-1]  # Remove min and max.
@@ -573,7 +573,7 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     data_filter = {
         "enso": {
             "pkt_size": "64",
-            "queues_per_core": "4",
+            "queues_per_core": "2",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
         },
@@ -622,7 +622,7 @@ def plot_rate_vs_cores_vs_pkt_sizes(
 
     base_data_filter = {
         "enso": {
-            "queues_per_core": "4",
+            "queues_per_core": "2",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
         },
@@ -674,7 +674,7 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
     base_data_filter = {
         "enso": {
-            "queues_per_core": "4",
+            "queues_per_core": "2",
             "cpu_clock": "3100000",
             "nb_cycles": "0",
         },
@@ -716,9 +716,14 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
             rate_medians = []
             rate_errors = []
-            print(config_name)
             for pkt_size in pkt_sizes:
                 rates = throughput_by_pkt_size[pkt_size]
+
+                if len(rates) == 0:
+                    warn(f"No data for {pkt_size}B")
+                    rate_medians.append(0)
+                    rate_errors.append(0)
+                    continue
 
                 rates.sort()
                 rates = rates[1:-1]  # Remove min and max.
@@ -1158,7 +1163,6 @@ def plot_throughput_vs_cycles(
             throughputs_medians = []
             throughputs_errors = []
             for cycles in all_cycles:
-                print(cycles)
                 throughputs = throughput_by_cycles[cycles]
                 throughputs.sort()
                 throughputs = throughputs[1:-1]  # Remove min and max.
@@ -1274,9 +1278,16 @@ def _generic_subplot_rtt_vs_load(
             p99_9s.append(p99_9)
 
         print(label)
-        for tpt, mean, rtt in zip(throughputs, means, p50s):
-            print("throughput:", tpt, "mean:", mean, "p50:", rtt)
+        for tpt, mean, p50, p99 in zip(throughputs, means, p50s, p99s):
+            print("throughput:", tpt, "mean:", mean, "p50:", p50, "p99:", p99)
         print("")
+
+        # Filter out zero throughput (that means that there were packet drops).
+        means = [m for m, t in zip(means, throughputs) if t > 0]
+        p50s = [p for p, t in zip(p50s, throughputs) if t > 0]
+        p99s = [p for p, t in zip(p99s, throughputs) if t > 0]
+        p99_9s = [p for p, t in zip(p99_9s, throughputs) if t > 0]
+        throughputs = [t for t in throughputs if t > 0]
 
         if plot_p99_9:
             ax.plot(
@@ -1308,40 +1319,6 @@ def _generic_subplot_rtt_vs_load(
     ax.set_ylabel(r"Latency ({\textmu}s)")
 
 
-def _generic_plot_rtt_vs_load(
-    data_dir: Path,
-    dest_dir: Path,
-    configs: dict[str, tuple[str, str, str]],
-    data_filter: dict[str, dict[str, str]],
-    fig_name: str,
-    opts: dict,
-    set_figsize=None,
-    legend_kwargs=None,
-    plot_p50=False,
-    plot_p99=True,
-    plot_p99_9=False,
-) -> None:
-    fig, ax = plt.subplots()
-    set_figsize = set_figsize or figsize
-    fig.set_size_inches(*set_figsize)
-
-    _generic_subplot_rtt_vs_load(
-        ax, data_dir, configs, data_filter, plot_p50, plot_p99, plot_p99_9
-    )
-
-    if legend_kwargs is not None:
-        plt.legend(**legend_kwargs)
-    else:
-        plt.legend()
-
-    fig.tight_layout(pad=tight_layout_pad)
-
-    plt.savefig(dest_dir / f"{fig_name}.pdf")
-
-    if opts.get("save_png", False):
-        plt.savefig(dest_dir / f"{fig_name}.png")
-
-
 def plot_rtt_vs_load(
     data_dir: Path, dest_dir: Path, opts: dict, lat_opt=False
 ):
@@ -1352,67 +1329,69 @@ def plot_rtt_vs_load(
         fig_name = "rtt_vs_load"
         enso_prefix = FILE_SUFFIX
 
+    q_per_core = 2
+
     enso_configs = {
         "enso_64": (
             f"{SYSTEM_NAME_SHORT} 64B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-64_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-64_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_128": (
             f"{SYSTEM_NAME_SHORT} 128B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-128_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-128_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_256": (
             f"{SYSTEM_NAME_SHORT} 256B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-256_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-256_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_512": (
             f"{SYSTEM_NAME_SHORT} 512B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-512_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-512_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_1024": (
             f"{SYSTEM_NAME_SHORT} 1024B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-1024_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-1024_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_1518": (
             f"{SYSTEM_NAME_SHORT} 1518B",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-1518_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-1518_1_{q_per_core}_3100000_{{load}}.csv",
         ),
     }
     enso_data_filter = {
         "enso_64": {
             "pkt_size": "64",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_128": {
             "pkt_size": "128",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_256": {
             "pkt_size": "256",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_512": {
             "pkt_size": "512",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_1024": {
             "pkt_size": "1024",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_1518": {
             "pkt_size": "1518",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
     }
@@ -1478,35 +1457,12 @@ def plot_rtt_vs_load(
         },
     }
 
-    # _generic_plot_rtt_vs_load(
-    #     data_dir, dest_dir, enso_configs, enso_data_filter,
-    #     f'{fig_name}_{enso_prefix}', opts=opts, set_figsize=[width, height],
-    #     # legend_kwargs=dict(
-    #     #     loc='lower left', ncol=2, bbox_to_anchor=(0, 1)
-    #     # )
-    #     legend_kwargs=dict(
-    #         loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
-    #     )
-    # )
-
-    # _generic_plot_rtt_vs_load(
-    #     data_dir, dest_dir, e810_configs, e810_data_filter, f'{fig_name}_e810',
-    #     opts=opts, set_figsize=[width, height],
-    #     legend_kwargs=dict(
-    #         loc='upper left', ncol=1, bbox_to_anchor=(1, 1.05)
-    #     )
-    # )
-
     pkt_sizes = [64, 1518]
     filtered_configs = {p: {} for p in pkt_sizes}
     for pkt_size in pkt_sizes:
         for k, v in enso_configs.items():
             if str(pkt_size) in k:
                 filtered_configs[pkt_size][k] = v
-
-        # for k, v in enso_lat_opt_configs.items():
-        #     if str(pkt_size) in k:
-        #         filtered_configs[pkt_size][k] = v
 
         for k, v in e810_configs.items():
             if str(pkt_size) in k:
@@ -1575,7 +1531,7 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     configs = {
         FILE_SUFFIX: (
             SYSTEM_NAME_SHORT,
-            f"{FILE_SUFFIX}_{pcie_bw_prefix}_4_3100000_100000000000.csv",
+            f"{FILE_SUFFIX}_{pcie_bw_prefix}_2_3100000_100000000000.csv",
             "Socket0,IIO Stack 2 - PCIe1,Part0 (1st x16/x8/x4),",
         ),
         "dpdk_e810": (
@@ -1620,6 +1576,9 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
             config_file = config_file_pattern.replace("{cores}", str(nb_cores))
             file_path = data_dir / config_file
 
+            if not file_path.exists():
+                continue
+
             dma_reads = []
             dma_writes = []
             mmio_reads = []
@@ -1662,6 +1621,9 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
             dma_rd_errors.append(dma_rd_stddev)
             dma_wr_errors.append(dma_wr_stddev)
 
+        if not dma_rd_medians or not dma_wr_medians:
+            continue
+
         config_summary = {
             "medians": dma_rd_medians,
             "errors": dma_rd_errors,
@@ -1669,15 +1631,16 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         }
         data.append(config_summary)
 
-        print(name, "dma rd:", dma_rd_medians)
-        print(name, "dma wr:", dma_wr_medians)
-
         config_summary = {
             "medians": dma_wr_medians,
             "errors": dma_wr_errors,
             "label": f"{label} WR",
         }
         data.append(config_summary)
+
+    if len(data) == 0:
+        warn("No data to plot, skipping pcie_bw")
+        return
 
     xtick_labels = nb_cores_list
 
@@ -1688,7 +1651,7 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
 
     for mark, (label, tpt_by_cores) in zip(markers, goodput_by_cores.items()):
         y = [tpt_by_cores[c] for c in nb_cores_list]
-        print(label, y)
+        # print(label, y)
         ax.plot(
             [str(c) for c in nb_cores_list],
             y,
@@ -1709,7 +1672,6 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     )
 
     ax.legend(loc="lower right", ncol=3)
-    # ax.legend(loc="upper left", ncol=2)
 
     set_fig_size = [width, height * 0.9]
 
@@ -1722,31 +1684,34 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         plt.savefig(dest_dir / f"{fig_name}.png")
 
 
-def plot_rtt_vs_load_reactive_desc(
+def plot_rtt_vs_load_reactive_notif(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
-    fig_name = "rtt_vs_load_reactive_desc"
+    fig_name = "rtt_vs_load_reactive_notif"
+    q_per_core = 2
+
     configs = {
-        "reactive_desc": (
+        "reactive_notif": (
             "Reactive",
             f"{FILE_SUFFIX}_hist.csv",
-            f"{FILE_SUFFIX}_hist-64_1_4_3100000_" + "{load}.csv",
+            f"{FILE_SUFFIX}_hist-64_1_{q_per_core}_3100000_" + "{load}.csv",
         ),
-        "desc_per_pkt": (
+        "notif_per_pkt": (
             "Per packet",
-            f"{FILE_SUFFIX}_desc_per_pkt_hist.csv",
-            f"{FILE_SUFFIX}_desc_per_pkt_hist-64_1_4_3100000_" + "{load}.csv",
+            f"{FILE_SUFFIX}_notif_per_pkt_hist.csv",
+            f"{FILE_SUFFIX}_notif_per_pkt_hist-64_1_{q_per_core}_3100000_"
+            + "{load}.csv",
         ),
     }
     data_filter = {
-        "reactive_desc": {
+        "reactive_notif": {
             "pkt_size": "64",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
-        "desc_per_pkt": {
+        "notif_per_pkt": {
             "pkt_size": "64",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
     }
@@ -1771,24 +1736,26 @@ def plot_rtt_vs_load_reactive_desc(
         plt.savefig(dest_dir / f"{fig_name}.png")
 
 
-def plot_rtt_vs_load_pref_desc(
+def plot_rtt_vs_load_pref_notif(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
-    fig_name = "rtt_vs_load_pref_desc"
+    fig_name = "rtt_vs_load_pref_notif"
 
     enso_prefix = FILE_SUFFIX
-    enso_lat_opt_prefix = f"{FILE_SUFFIX}_lat"
+    enso_lat_opt_prefix = f"{FILE_SUFFIX}_prefetch"
+
+    q_per_core = 4
 
     configs = {
         "enso_64": (
             f"{SYSTEM_NAME_SHORT} (No pref.)",
             f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-64_1_4_3100000_{{load}}.csv",
+            f"{enso_prefix}_hist-64_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "enso_lat_opt_64": (
             f"{SYSTEM_NAME_SHORT} (Pref.)",
             f"{enso_lat_opt_prefix}_hist.csv",
-            f"{enso_lat_opt_prefix}_hist-64_1_2_3100000_{{load}}.csv",
+            f"{enso_lat_opt_prefix}_hist-64_1_{q_per_core}_3100000_{{load}}.csv",
         ),
         "e810_64": (
             E810_NAME,
@@ -1799,12 +1766,12 @@ def plot_rtt_vs_load_pref_desc(
     data_filter = {
         "enso_64": {
             "pkt_size": "64",
-            "queues_per_core": "4",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "enso_lat_opt_64": {
             "pkt_size": "64",
-            "queues_per_core": "2",
+            "queues_per_core": f"{q_per_core}",
             "nb_cores": "1",
         },
         "e810_64": {"pkt_size": "64", "queues_per_core": "1", "nb_cores": "1"},
@@ -1958,7 +1925,7 @@ def plot_rate_vs_nb_pkt_queues(
 def plot_latency_cdf(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     # Data parameters.
     configs = [
-        (SYSTEM_NAME, f"{FILE_SUFFIX}_hist-64_1_4_3100000_1000000000.csv"),
+        (SYSTEM_NAME, f"{FILE_SUFFIX}_hist-64_1_2_3100000_1000000000.csv"),
         (E810_NAME, "dpdk_e810_hist-64_1_1_3100000_1000000000.csv"),
     ]
 
@@ -2024,10 +1991,6 @@ def plot_latency_cdf(data_dir: Path, dest_dir: Path, opts: dict) -> None:
 
     if opts.get("save_png", False):
         plt.savefig(dest_dir / f"{fig_name}.png")
-
-
-def plot_l1d_misses_vs_load(data_dir: Path, dest_dir: Path) -> None:
-    pass
 
 
 def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
@@ -2289,7 +2252,7 @@ def plot_motivation_cache(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         edgecolor=palette[2],
     )
 
-    ax.set_ylabel("Miss ratio (\%)")
+    ax.set_ylabel(r"Miss ratio (\%)")
 
     ax.set_yticks([0, 20, 40, 60])
 
@@ -2334,8 +2297,8 @@ def main(data_dir, plot_dir, pick, png):
             plot_rtt_vs_load,
             # plot_rtt_vs_load_lat_opt,
             plot_pcie_bw,
-            plot_rtt_vs_load_reactive_desc,
-            plot_rtt_vs_load_pref_desc,
+            plot_rtt_vs_load_reactive_notif,
+            plot_rtt_vs_load_pref_notif,
             plot_rate_vs_nb_pkt_queues,
             # plot_latency_cdf,
             plot_mica_throughput,

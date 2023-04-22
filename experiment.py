@@ -36,7 +36,7 @@ from netexp.throughput import zero_loss_throughput
 from enso.ensogen import EnsoGen
 from enso.enso_nic import EnsoNic
 
-from .set_constants import set_constants
+from set_constants import set_constants
 
 console = Console()
 

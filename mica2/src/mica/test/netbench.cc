@@ -168,9 +168,11 @@ int main(int argc, const char* argv[]) {
   uint16_t lcore_count =
       static_cast<uint16_t>(::mica::util::lcore.lcore_count());
 
+  #ifndef USE_ENSO
   // Reset stats.
   rte_eth_stats_reset(0);
   rte_eth_xstats_reset(0);
+  #endif // USE_ENSO
 
   quit = false;
   signal(SIGINT, signal_handler);
@@ -185,6 +187,17 @@ int main(int argc, const char* argv[]) {
     args[lcore_id].zipf_theta = zipf_theta;
   }
 
+  #ifdef USE_ENSO
+  std::vector<std::thread> workers(lcore_count);
+  for (uint16_t id = 1; id < lcore_count; id++) {
+    workers[id] = std::thread(worker_proc, &args[id]);
+  }
+  worker_proc(&args[0]);
+
+  for (size_t id = 1; id < lcore_count; id++) {
+    workers[id].join();
+  }
+  #else
   for (uint16_t lcore_id = 1; lcore_id < lcore_count; lcore_id++) {
     if (!rte_lcore_is_enabled(static_cast<uint8_t>(lcore_id))) continue;
     rte_eal_remote_launch(worker_proc, &args[lcore_id], lcore_id);
@@ -220,6 +233,7 @@ int main(int argc, const char* argv[]) {
     printf("%s: %" PRIu64 "\n", xstats_names[i].name, xstats[i].value);
   }
   printf("\n");
+  #endif // USE_ENSO
 
   network.stop();
 

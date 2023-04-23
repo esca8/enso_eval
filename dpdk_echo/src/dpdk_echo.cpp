@@ -7,63 +7,54 @@
 #include <rte_common.h>
 #include <rte_cycles.h>
 #include <rte_eal.h>
-#include <rte_errno.h>
 #include <rte_ethdev.h>
 #include <rte_ether.h>
 #include <rte_ip.h>
-#include <rte_jhash.h>
 #include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
 #include <rte_vect.h>
-#include <rte_version.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#include "log_aggregator.hpp"
+// Uncomment to disable TX path.
+// #define DISABLE_TX
 
 // Uncomment to save extended stats.
 // #define SAVE_STATS
 
-// Number of CLI arguments.
-#define NB_CLI_ARGS 1
-
-#define RX_RING_SIZE 4096
-#define TX_RING_SIZE 4096
+#define RX_RING_SIZE 8192
+#define TX_RING_SIZE 1024
 
 #define MIN_NUM_MBUFS 8192
 #define MBUF_CACHE_SIZE 250
 #define BURST_SIZE 64
+#define X_RX_RING_SIZE (4 * BURST_SIZE)
+#define X_TX_RING_SIZE (4 * BURST_SIZE)
 
 #define CMD_OPT_HELP "help"
+#define CMD_OPT_NB_CYCLES "nb-cycles"
 #define CMD_OPT_Q_PER_CORE "q-per-core"
-#define CMD_OPT_NB_STREAMS "nb-streams"
 enum {
   /* long options mapped to short options: first long only option value must
    * be >= 256, so that it does not conflict with short options.
    */
   CMD_OPT_HELP_NUM = 256,
-  CMD_OPT_SOFT_LB_NUM,
-  CMD_OPT_SOFT_LB_HASH_NUM,
-  CMD_OPT_Q_PER_CORE_NUM,
-  CMD_OPT_NB_STREAMS_NUM,
+  CMD_OPT_NB_CYCLES_NUM,
+  CMD_OPT_Q_PER_CORE_NUM
 };
-
-volatile bool quit = false;
 
 static void print_usage(const char* program_name) {
   printf(
-      "%s [EAL options] -- REGEX_FILE"
+      "%s [EAL options] --"
       " [--help] |\n"
-      " [--q-per-core]\n"
-      " [--nb-streams]\n\n"
+      " [--nb-cycles]\n"
+      " [--q-per-core]\n\n"
 
-      "  REGEX_FILE: File containing regular expressions to match against\n"
       "  --help: Show this help and exit\n"
-      "  --q-per-core: Number of queues per core\n"
-      "  --nb-streams: Number of streams\n",
+      "  --q-per-core: Number of queues per core (only used with RSS)\n",
       program_name);
 }
 
@@ -72,50 +63,45 @@ static const char short_options[] = "";
 
 static const struct option long_options[] = {
     {CMD_OPT_HELP, no_argument, NULL, CMD_OPT_HELP_NUM},
+    {CMD_OPT_NB_CYCLES, required_argument, NULL, CMD_OPT_NB_CYCLES_NUM},
     {CMD_OPT_Q_PER_CORE, required_argument, NULL, CMD_OPT_Q_PER_CORE_NUM},
-    {CMD_OPT_NB_STREAMS, required_argument, NULL, CMD_OPT_NB_STREAMS_NUM},
     {0, 0, 0, 0}};
 
 struct parsed_args_t {
+  uint32_t nb_cycles;
   uint32_t q_per_core;
-  uint32_t nb_streams;
-  std::string regex_filename;
 };
-
-struct parsed_args_t global_parsed_args;
 
 static int parse_args(int argc, char** argv,
                       struct parsed_args_t* parsed_args) {
   int opt;
   int long_index;
 
+  parsed_args->nb_cycles = 0;
   parsed_args->q_per_core = 1;
-  parsed_args->nb_streams = 1;
 
   while ((opt = getopt_long(argc, argv, short_options, long_options,
                             &long_index)) != EOF) {
     switch (opt) {
       case CMD_OPT_HELP_NUM:
         return 1;
+      case CMD_OPT_NB_CYCLES_NUM:
+        parsed_args->nb_cycles = atoi(optarg);
+        break;
       case CMD_OPT_Q_PER_CORE_NUM:
         parsed_args->q_per_core = atoi(optarg);
-        break;
-      case CMD_OPT_NB_STREAMS_NUM:
-        parsed_args->nb_streams = atoi(optarg);
         break;
       default:
         return -1;
     }
   }
 
-  if ((argc - optind) != NB_CLI_ARGS) {
-    return -1;
-  }
-
-  parsed_args->regex_filename = argv[optind++];
-
   return 0;
 }
+
+volatile bool quit;
+static uint32_t q_per_core;
+static uint32_t nb_cycles;
 
 static void signal_handler(int signum) {
   if (signum == SIGINT || signum == SIGTERM) {
@@ -133,12 +119,27 @@ __rte_always_inline void warn_if_not_same_numa(uint8_t port) {
   }
 }
 
+union ipv4_5tuple_t {
+  struct {
+    uint8_t pad0;
+    uint8_t proto;
+    uint16_t pad1;
+    uint32_t ip_src;
+    uint32_t ip_dst;
+    uint16_t port_src;
+    uint16_t port_dst;
+  };
+  uint32_t u32[4];
+  xmm_t xmm;
+};
+
 /*
  * Initializes a given port using global settings and with the RX buffers
  * coming from the mbuf_pool passed as a parameter.
  */
 static inline int port_init(uint16_t port, struct rte_mempool* mbuf_pool,
-                            uint16_t rx_rings, uint16_t tx_rings) {
+                            uint16_t rx_rings, uint16_t tx_rings,
+                            bool disable_rss) {
   /* Inspired by NetBricks options */
   struct rte_eth_conf port_conf = {};
   port_conf.link_speeds = ETH_LINK_SPEED_AUTONEG; /* auto negotiate speed */
@@ -154,6 +155,10 @@ static inline int port_init(uint16_t port, struct rte_mempool* mbuf_pool,
   struct rte_eth_dev_info dev_info;
   struct rte_eth_txconf txconf;
 
+  if (disable_rss) {
+    rx_rings = tx_rings = 1;
+  }
+
   if (!rte_eth_dev_is_valid_port(port)) return -1;
 
   retval = rte_eth_dev_info_get(port, &dev_info);
@@ -166,15 +171,9 @@ static inline int port_init(uint16_t port, struct rte_mempool* mbuf_pool,
   if (dev_info.tx_offload_capa & DEV_TX_OFFLOAD_MBUF_FAST_FREE)
     port_conf.txmode.offloads |= DEV_TX_OFFLOAD_MBUF_FAST_FREE;
 
-  if (dev_info.rx_offload_capa & DEV_RX_OFFLOAD_TCP_LRO) {
-    printf("Enabling LRO\n");
-    port_conf.rxmode.offloads |= DEV_RX_OFFLOAD_TCP_LRO;
-    port_conf.rxmode.max_lro_pkt_size = dev_info.max_lro_pkt_size;
-  } else {
-    printf("LRO not supported\n");
+  if (!disable_rss) {
+    port_conf.rx_adv_conf.rss_conf.rss_hf = dev_info.flow_type_rss_offloads;
   }
-
-  port_conf.rx_adv_conf.rss_conf.rss_hf = dev_info.flow_type_rss_offloads;
 
   /* Configure the Ethernet device. */
   retval = rte_eth_dev_configure(port, rx_rings, tx_rings, &port_conf);
@@ -225,17 +224,8 @@ static int lcore_work(void* arg) {
   unsigned lcore_id;
   // struct rte_ether_addr original_src_mac;
   // uint32_t original_src_ip;
-  uint32_t nb_queues = global_parsed_args.q_per_core;
-  uint32_t nb_streams = global_parsed_args.nb_streams;
-
-  LogAggregator log_aggregator(global_parsed_args.regex_filename, nb_streams);
-  int ret = log_aggregator.setup();
-  if (ret) {
-    rte_exit(EXIT_FAILURE, "Issue setting up log aggregator : \"%s\"\n",
-             rte_strerror(ret));
-  }
-
-  uint64_t nb_matches = 0;
+  const uint32_t nb_queues = q_per_core;
+  const uint32_t my_nb_cycles = nb_cycles;
 
   uint64_t* rx_stats =
       (uint64_t*)rte_zmalloc("rx_stats", nb_queues * 8, RTE_CACHE_LINE_SIZE);
@@ -245,13 +235,13 @@ static int lcore_work(void* arg) {
       (uint64_t*)rte_zmalloc("drops", nb_queues * 8, RTE_CACHE_LINE_SIZE);
 
   lcore_id = rte_lcore_id();
-  unsigned lcore_idx = first_queue / nb_queues;
+  unsigned lcore_idx = first_queue / q_per_core;
 
   warn_if_not_same_numa(0);
 
   printf("Starting core %u with first queue %u\n", lcore_id, first_queue);
 
-  /* Run until the application quits or is killed. */
+  /* Run until the application is quit or killed. */
   while (!quit) {
     for (uint32_t q_offset = 0; q_offset < nb_queues; ++q_offset) {
       const uint32_t queue = first_queue + q_offset;
@@ -263,16 +253,32 @@ static int lcore_work(void* arg) {
       rx_stats[q_offset] += nb_rx;
 
       for (uint16_t i = 0; i < nb_rx; ++i) {
-        uint8_t* buf = rte_pktmbuf_mtod_offset(bufs[i], uint8_t*, 0);
-        uint32_t len = rte_pktmbuf_pkt_len(bufs[i]);
-
-        nb_matches += log_aggregator.lookup(buf, len, q_offset);
+        uint8_t* buf = rte_pktmbuf_mtod_offset(bufs[i], uint8_t*, 60);
+        ++(*buf);
+        for (uint32_t j = 0; j < my_nb_cycles; ++j) {
+          asm("nop");
+        }
       }
 
+#ifdef DISABLE_TX
       uint16_t buf;
       for (buf = 0; buf < nb_rx; buf++) {
         rte_pktmbuf_free(bufs[buf]);
       }
+#else
+      const uint16_t nb_tx = rte_eth_tx_burst(0, queue, bufs, nb_rx);
+
+      tx_stats[q_offset] += nb_tx;
+
+      /* Free any unsent packets. */
+      if (unlikely(nb_tx < nb_rx)) {
+        uint16_t buf;
+        drops[q_offset] += nb_rx - nb_tx;
+        for (buf = nb_tx; buf < nb_rx; buf++) {
+          rte_pktmbuf_free(bufs[buf]);
+        }
+      }
+#endif
     }
   }
 
@@ -294,8 +300,6 @@ static int lcore_work(void* arg) {
     total_drops += drops[q_offset];
   }
 
-  printf("Total matches: %lu\n", nb_matches);
-
   return 0;
 }
 
@@ -307,6 +311,7 @@ struct ring_pair {
 int main(int argc, char* argv[]) {
   struct rte_mempool* mbuf_pool;
   unsigned nb_ports;
+  struct parsed_args_t parsed_args;
   uint16_t port_id = 0;  // Using only port 0.
 
   quit = false;
@@ -321,9 +326,7 @@ int main(int argc, char* argv[]) {
   argc -= ret;
   argv += ret;
 
-  std::cout << "Using DPDK version " << rte_version() << std::endl;
-
-  ret = parse_args(argc, argv, &global_parsed_args);
+  ret = parse_args(argc, argv, &parsed_args);
   if (ret) {
     print_usage(argv[0]);
     if (ret == 1) {
@@ -332,9 +335,8 @@ int main(int argc, char* argv[]) {
     rte_exit(EXIT_FAILURE, "Invalid CLI options\n");
   }
 
-  uint32_t q_per_core = global_parsed_args.q_per_core;
-
-  assert(global_parsed_args.nb_streams == q_per_core);
+  q_per_core = parsed_args.q_per_core;
+  nb_cycles = parsed_args.nb_cycles;
 
   nb_ports = rte_eth_dev_count_avail();
   if (nb_ports != 1) {
@@ -360,7 +362,7 @@ int main(int argc, char* argv[]) {
 
   /* Initialize all ports. */
   if (port_init(port_id, mbuf_pool, lcore_count * q_per_core,
-                lcore_count * q_per_core))
+                lcore_count * q_per_core, false))
     rte_exit(EXIT_FAILURE, "Cannot init port %" PRIu16 "\n", 0);
 
   // Reset stats.
@@ -368,7 +370,6 @@ int main(int argc, char* argv[]) {
   rte_eth_xstats_reset(port_id);
 
   unsigned lcore_id;
-
   uint64_t queue = q_per_core;
   RTE_LCORE_FOREACH_WORKER(lcore_id) {
     rte_eal_remote_launch(lcore_work, (void*)queue, lcore_id);

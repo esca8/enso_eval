@@ -130,7 +130,6 @@ int main(int argc, char const* argv[]) {
 
   struct ether_header* l2_hdr = (struct ether_header*)&pkt;
   struct iphdr* l3_hdr = (struct iphdr*)(l2_hdr + 1);
-  // struct tcphdr* l4_hdr = (struct tcphdr*) (l3_hdr + 1);
   struct udphdr* l4_hdr = (struct udphdr*)(l3_hdr + 1);
 
   memcpy(&l2_hdr->ether_dhost, &dst_mac, sizeof(dst_mac));
@@ -143,10 +142,7 @@ int main(int argc, char const* argv[]) {
   l3_hdr->id = 0;
   l3_hdr->frag_off = 0;
   l3_hdr->ttl = 255;
-  // l3_hdr->protocol = IPPROTO_TCP;
-  l3_hdr->protocol = IPPROTO_UDP;  // HACK(sadok): Must use TCP here.
-
-  // l4_hdr->doff = 5;
+  l3_hdr->protocol = IPPROTO_UDP;
 
   struct pcap_pkthdr pkt_hdr;
   pkt_hdr.ts = ts;
@@ -167,8 +163,8 @@ int main(int argc, char const* argv[]) {
 
       l3_hdr->tot_len = htons(payload_size + sizeof(*l3_hdr) + sizeof(*l4_hdr));
 
-      pkt_hdr.len = sizeof(*l2_hdr) + 4 + sizeof(*l3_hdr) + sizeof(*l4_hdr) +
-                    payload_size;
+      pkt_hdr.len =
+          sizeof(*l2_hdr) + sizeof(*l3_hdr) + sizeof(*l4_hdr) + payload_size;
       pkt_hdr.caplen = pkt_hdr.len;
 
       l4_hdr->dest = htons(80);
@@ -181,13 +177,12 @@ int main(int argc, char const* argv[]) {
       ++(ts.tv_usec);
       pcap_dump((u_char*)pdumper, &pkt_hdr, pkt);
     }
-    // l4_hdr->seq = htonl(ntohl(l4_hdr->seq) + mss);
   }
 
   pcap_close(pd);
   pcap_dump_close(pdumper);
 
-  // Free buffers;
+  // Free buffers.
   for (int i = 0; i < nb_streams; i++) {
     delete[] buffers[i];
   }

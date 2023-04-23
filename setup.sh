@@ -10,11 +10,11 @@ GREEN='\033[0;32m'
 NC='\033[0m' # No Color
 
 if [ $# -ne 1 ]; then
-    echo "Must specify bitstream file or 'download'."
+    echo "Must specify bitstream file or '--download'."
     echo
-    echo "Usage: $0 BITSTREAM_FILE | download"
+    echo "Usage: $0 BITSTREAM_FILE | --download"
     echo "  BITSTREAM_FILE: Path to bitstream file to use for experiments."
-    echo "  download: Automatically download bitstream file."
+    echo "  --download: Automatically download bitstream file."
     exit 1
 fi
 

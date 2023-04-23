@@ -34,8 +34,8 @@
  *
  */
 
-#ifndef LOG_AGGREGATOR_SRC_LOG_AGGREGATOR_HPP_
-#define LOG_AGGREGATOR_SRC_LOG_AGGREGATOR_HPP_
+#ifndef LOG_MONITOR_SRC_LOG_MONITOR_HPP_
+#define LOG_MONITOR_SRC_LOG_MONITOR_HPP_
 
 #include <hs/hs.h>
 #include <rte_common.h>
@@ -64,14 +64,14 @@ static int on_match(unsigned int, unsigned long long, unsigned long long,
 }
 
 /**
- * @brief Log Aggregator.
+ * @brief Log Monitor.
  *
  * Aggregates logs from multiple nodes and uses hyperscan to scan for patterns.
  */
-class LogAggregator {
+class LogMonitor {
  public:
-  explicit LogAggregator(const std::string& regex_filename,
-                         const uint32_t nb_streams) noexcept
+  explicit LogMonitor(const std::string& regex_filename,
+                      const uint32_t nb_streams) noexcept
       : kRegexFilename(regex_filename),
         kNbStreams(nb_streams),
         match_count_(0),
@@ -79,13 +79,13 @@ class LogAggregator {
         db_block_(nullptr),
         scratch_(nullptr) {}
 
-  LogAggregator(LogAggregator&&) = default;
-  LogAggregator& operator=(LogAggregator&&) = default;
+  LogMonitor(LogMonitor&&) = default;
+  LogMonitor& operator=(LogMonitor&&) = default;
 
-  LogAggregator(const LogAggregator&) = delete;
-  LogAggregator& operator=(const LogAggregator&) = delete;
+  LogMonitor(const LogMonitor&) = delete;
+  LogMonitor& operator=(const LogMonitor&) = delete;
 
-  ~LogAggregator() noexcept {
+  ~LogMonitor() noexcept {
     hs_error_t ret;
     for (uint32_t i = 0; i < kNbStreams; ++i) {
       if (scratch_ == nullptr) {
@@ -185,4 +185,4 @@ class LogAggregator {
   std::vector<hs_stream_t*> streams_;
 };
 
-#endif  // LOG_AGGREGATOR_SRC_LOG_AGGREGATOR_HPP_
+#endif  // LOG_MONITOR_SRC_LOG_MONITOR_HPP_

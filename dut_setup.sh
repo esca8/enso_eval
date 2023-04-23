@@ -38,19 +38,19 @@ cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 
-# Log aggregator.
-cd $SCRIPT_DIR/log_aggregator
+# Log monitor.
+cd $SCRIPT_DIR/log_monitor
 # sudo rm -rf build_release
 mkdir -p build_release
 cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 
-# Enso baseline.
-cd $SCRIPT_DIR/NormanBaseline
-sudo rm -rf build
-mkdir -p build
-cd build
+# DPDK Echo
+cd $SCRIPT_DIR/dpdk_echo
+# sudo rm -rf build_release
+mkdir -p build_release
+cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 

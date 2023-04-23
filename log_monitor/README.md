@@ -1,4 +1,4 @@
-# Log Aggregator
+# Log Monitor
 
 ## Install Hyperscan
 
@@ -28,7 +28,7 @@ And install it.
 sudo ninja install
 ```
 
-## Extract logs and regex from fail2ban
+## Extract regex from fail2ban
 
 Start by cloning the fail2ban repository to a suitable location:
 
@@ -39,13 +39,7 @@ git clone git@github.com:fail2ban/fail2ban.git
 To extract regex:
 
 ```bash
-log_aggregator/tools/extract_fail2ban_regex.py <fail2ban path>/config/filter.d log_aggregator/tools/log_regex.txt
-```
-
-To extract logs:
-
-```bash
-log_aggregator/tools/extract_fail2ban_logs.py <fail2ban path>/fail2ban/tests/files/logs log_aggregator/tools/logs.txt
+log_monitor/tools/extract_fail2ban_regex.py <fail2ban path>/config/filter.d log_monitor/tools/log_regex.txt
 ```
 
 # Debian package statistics
@@ -54,9 +48,10 @@ https://popcon.debian.org/source/by_inst
 
 To check the top packages with fail2ban regex:
 ```bash
-grep -f log_aggregator/fail2ban_services.txt log_aggregator/package_statistics.txt | less
+grep -f log_monitor/fail2ban_services.txt log_monitor/package_statistics.txt | less
 ```
 
+```
 19    pam                            840730 571097 204385 62121  3127
 47    openssh                        573107 357918 155871 37213 22105
 134   apache2                        311861 221065 42922 19088 28786
@@ -96,3 +91,4 @@ mysql
 sieve
 postfix
 dovecot
+```

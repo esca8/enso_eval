@@ -21,20 +21,20 @@ link_libraries(pthread)
 link_libraries(pcap)
 
 add_executable(
-    dpdk_log_aggregator
-    dpdk_log_aggregator.cpp
+    dpdk_log_monitor
+    dpdk_log_monitor.cpp
     build_regex_database.cpp
 )
 
 add_executable(
-    enso_log_aggregator
-    enso_log_aggregator.cpp
+    enso_log_monitor
+    enso_log_monitor.cpp
     build_regex_database.cpp
 )
 
 add_executable(
-    test_log_aggregator
-    test_log_aggregator.cpp
+    test_log_monitor
+    test_log_monitor.cpp
     build_regex_database.cpp
 )
 

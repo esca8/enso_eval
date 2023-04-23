@@ -49,7 +49,7 @@
 #include <thread>
 #include <vector>
 
-#include "log_aggregator.hpp"
+#include "log_monitor.hpp"
 
 typedef struct {
   int socket_fd;
@@ -132,10 +132,10 @@ int main(int argc, char** argv) {
       std::cout << "Done creating queue " << i << std::endl;
     }
 
-    LogAggregator log_aggregator(regex_filename, nb_streams);
-    int ret = log_aggregator.setup();
+    LogMonitor log_monitor(regex_filename, nb_streams);
+    int ret = log_monitor.setup();
     if (ret) {
-      std::cerr << "Issue setting up log aggregator: \"" << rte_strerror(ret)
+      std::cerr << "Issue setting up log monitor: \"" << rte_strerror(ret)
                 << "\"" << std::endl;
       exit(3);
     }
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
       }
 
       if (likely(recv_len > 0)) {
-        nb_matches += log_aggregator.lookup(buf, recv_len, socket_fd);
+        nb_matches += log_monitor.lookup(buf, recv_len, socket_fd);
 
         ++nb_batches;
         recv_bytes += recv_len;

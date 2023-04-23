@@ -2,6 +2,7 @@
 #ifndef MICA_DATAGRAM_DATAGRAM_PROTOCOL_H_
 #define MICA_DATAGRAM_DATAGRAM_PROTOCOL_H_
 
+#include <type_traits>
 #include "mica/common.h"
 #include <rte_common.h>
 #include <rte_ether.h>
@@ -42,29 +43,36 @@ struct RequestHeader {
 };
 
 // A helper class that reads the information from a buffer.
-template <class PacketBuffer>
+template <class T>
 class RequestBatchReader {
  public:
   typedef ::mica::processor::Operation Operation;
   typedef ::mica::table::Result Result;
 
-  explicit RequestBatchReader(const PacketBuffer* buf)
-      : buf_(buf), h_(nullptr) {}
+  explicit RequestBatchReader(const T* buf)
+      : buf_(buf), total_length_(0), h_(nullptr) {}
 
-  bool is_valid() const {
-    auto mac = reinterpret_cast<const rte_ether_hdr*>(buf_->get_data());
-    auto bh = reinterpret_cast<const RequestBatchHeader*>(buf_->get_data());
+  const char* get_data() const {
+    if constexpr (std::is_same<T, uint8_t>::value) { return (const char*) buf_; }
+    else { return buf_->get_data(); }
+  }
+
+  bool is_valid() {
+    auto mac = reinterpret_cast<const rte_ether_hdr*>(this->get_data());
+    auto bh = reinterpret_cast<const RequestBatchHeader*>(this->get_data());
     auto ip =
-        reinterpret_cast<const rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
+        reinterpret_cast<const rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
     auto udp = reinterpret_cast<const rte_udp_hdr*>(
-        buf_->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
+        this->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
 
-    auto len = buf_->get_length();
+    #ifndef USE_ENSO
+    total_length_ = buf_->get_length();
 
-    if (len < sizeof(RequestBatchHeader)) {
+    if (total_length_ < sizeof(RequestBatchHeader)) {
       // printf("too short packet length\n");
       return false;
     }
+    #endif // USE_ENSO
 
     if (mac->ether_type != rte_be_to_cpu_16(RTE_ETHER_TYPE_IPV4)) {
       // printf("invalid network layer protocol\n");
@@ -81,10 +89,15 @@ class RequestBatchReader {
       return false;
     }
 
-    if (rte_be_to_cpu_16(ip->total_length) != len - sizeof(rte_ether_hdr)) {
+    auto ip_length = rte_be_to_cpu_16(ip->total_length);
+    #ifdef USE_ENSO
+    total_length_ = ip_length + sizeof(rte_ether_hdr);
+    #else
+    if (ip_length != total_length_ - sizeof(rte_ether_hdr)) {
       // printf("invalid IP packet length\n");
       return false;
     }
+    #endif // USE_ENSO
 
     if (ip->next_proto_id != IPPROTO_UDP) {
       // printf("invalid transport layer protocol\n");
@@ -92,7 +105,7 @@ class RequestBatchReader {
     }
 
     if (rte_be_to_cpu_16(udp->dgram_len) !=
-        len - sizeof(struct rte_ether_hdr) - sizeof(rte_ipv4_hdr)) {
+        ip_length - sizeof(rte_ipv4_hdr)) {
       // printf("invalid UDP datagram length\n");
       return false;
     }
@@ -106,52 +119,52 @@ class RequestBatchReader {
   }
 
   const rte_ether_addr& get_src_mac_addr() const {
-    auto mac = reinterpret_cast<const rte_ether_hdr*>(buf_->get_data());
+    auto mac = reinterpret_cast<const rte_ether_hdr*>(this->get_data());
     return mac->s_addr;
   }
 
   const rte_ether_addr& get_dest_mac_addr() const {
-    auto mac = reinterpret_cast<const rte_ether_hdr*>(buf_->get_data());
+    auto mac = reinterpret_cast<const rte_ether_hdr*>(this->get_data());
     return mac->d_addr;
   }
 
   uint32_t get_src_ipv4_addr() const {
     auto ip =
-        reinterpret_cast<const rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
+        reinterpret_cast<const rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
     return ip->src_addr;
   }
 
   uint32_t get_dest_ipv4_addr() const {
     auto ip =
-        reinterpret_cast<const rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
+        reinterpret_cast<const rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
     return ip->dst_addr;
   }
 
   uint16_t get_src_udp_port() const {
     auto udp = reinterpret_cast<const rte_udp_hdr*>(
-        buf_->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
+        this->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
     return udp->src_port;
   }
 
   uint16_t get_dest_udp_port() const {
     auto udp = reinterpret_cast<const rte_udp_hdr*>(
-        buf_->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
+        this->get_data() + sizeof(rte_ether_hdr) + sizeof(rte_ipv4_hdr));
     return udp->dst_port;
   }
 
   bool is_request() const {
-    auto bh = reinterpret_cast<const RequestBatchHeader*>(buf_->get_data());
+    auto bh = reinterpret_cast<const RequestBatchHeader*>(this->get_data());
     return bh->magic == 0x78;
   }
 
   bool is_response() const {
-    auto bh = reinterpret_cast<const RequestBatchHeader*>(buf_->get_data());
+    auto bh = reinterpret_cast<const RequestBatchHeader*>(this->get_data());
     return bh->magic == 0x79;
   }
 
   bool find_next() {
     if (h_ == nullptr)
-      h_ = reinterpret_cast<const RequestHeader*>(buf_->get_data() +
+      h_ = reinterpret_cast<const RequestHeader*>(this->get_data() +
                                                   sizeof(RequestBatchHeader));
     else
       h_ = reinterpret_cast<const RequestHeader*>(
@@ -159,15 +172,12 @@ class RequestBatchReader {
           ::mica::util::roundup<8>(get_key_length()) +
           ::mica::util::roundup<8>(get_value_length()));
 
-    auto len = buf_->get_length();
     if (reinterpret_cast<const char*>(h_) + sizeof(RequestHeader) -
-            buf_->get_data() >
-        len)
+            this->get_data() > total_length_)
       return false;
     if (reinterpret_cast<const char*>(h_) + sizeof(RequestHeader) +
             ::mica::util::roundup<8>(get_key_length()) +
-            ::mica::util::roundup<8>(get_value_length()) - buf_->get_data() >
-        len)
+            ::mica::util::roundup<8>(get_value_length()) - this->get_data() > total_length_)
       return false;
 
     return true;
@@ -198,18 +208,24 @@ class RequestBatchReader {
   }
 
  private:
-  const PacketBuffer* buf_;
+  const T* buf_;
+  uint16_t total_length_;
   const RequestHeader* h_;
 };
 
 // A helper class that builds a new request batch.  This is not a "writer"
 // because it provides a method to directly write key and value data into the
 // buffer.
-template <class PacketBuffer>
+template <class T>
 class RequestBatchBuilder {
  public:
   typedef ::mica::processor::Operation Operation;
   typedef ::mica::table::Result Result;
+
+  char* get_data() const {
+    if constexpr (std::is_same<T, uint8_t>::value) { return (char*) buf_; }
+    else { return buf_->get_data(); }
+  }
 
   static constexpr uint16_t kMaxValueLength = RTE_ETHER_MAX_LEN - RTE_ETHER_CRC_LEN -
                                               sizeof(RequestBatchHeader) -
@@ -218,9 +234,9 @@ class RequestBatchBuilder {
   RequestBatchBuilder()
       : buf_(nullptr), h_(nullptr), remaining_space_(0), count_(0) {}
 
-  explicit RequestBatchBuilder(PacketBuffer* buf)
+  explicit RequestBatchBuilder(T* buf)
       : buf_(buf),
-        h_(reinterpret_cast<RequestHeader*>(buf_->get_data() +
+        h_(reinterpret_cast<RequestHeader*>(this->get_data() +
                                             sizeof(RequestBatchHeader))),
         remaining_space_(kMaxValueLength),
         count_(0) {}
@@ -233,47 +249,47 @@ class RequestBatchBuilder {
 
   // TODO: Support a packet template?
 
-  PacketBuffer* get_buffer() { return buf_; }
+  T* get_buffer() { return buf_; }
 
   void set_src_mac_addr(const rte_ether_addr& v) {
-    auto mac = reinterpret_cast<rte_ether_hdr*>(buf_->get_data());
+    auto mac = reinterpret_cast<rte_ether_hdr*>(this->get_data());
     mac->s_addr = v;
   }
 
   void set_dest_mac_addr(const rte_ether_addr& v) {
-    auto mac = reinterpret_cast<rte_ether_hdr*>(buf_->get_data());
+    auto mac = reinterpret_cast<rte_ether_hdr*>(this->get_data());
     mac->d_addr = v;
   }
 
   void set_src_ipv4_addr(uint32_t v) {
-    auto ip = reinterpret_cast<rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
+    auto ip = reinterpret_cast<rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
     ip->src_addr = v;
   }
 
   void set_dest_ipv4_addr(uint32_t v) {
-    auto ip = reinterpret_cast<rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
+    auto ip = reinterpret_cast<rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
     ip->dst_addr = v;
   }
 
   void set_src_udp_port(uint16_t v) const {
-    auto udp = reinterpret_cast<rte_udp_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr) +
+    auto udp = reinterpret_cast<rte_udp_hdr*>(this->get_data() + sizeof(rte_ether_hdr) +
                                           sizeof(rte_ipv4_hdr));
     udp->src_port = v;
   }
 
   void set_dest_udp_port(uint16_t v) const {
-    auto udp = reinterpret_cast<rte_udp_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr) +
+    auto udp = reinterpret_cast<rte_udp_hdr*>(this->get_data() + sizeof(rte_ether_hdr) +
                                           sizeof(rte_ipv4_hdr));
     udp->dst_port = v;
   }
 
   void set_request() {
-    auto bh = reinterpret_cast<RequestBatchHeader*>(buf_->get_data());
+    auto bh = reinterpret_cast<RequestBatchHeader*>(this->get_data());
     bh->magic = 0x78;
   }
 
   void set_response() {
-    auto bh = reinterpret_cast<RequestBatchHeader*>(buf_->get_data());
+    auto bh = reinterpret_cast<RequestBatchHeader*>(this->get_data());
     bh->magic = 0x79;
   }
 
@@ -353,15 +369,19 @@ class RequestBatchBuilder {
   }
 
   void finalize() {
-    auto mac = reinterpret_cast<rte_ether_hdr*>(buf_->get_data());
-    auto bh = reinterpret_cast<RequestBatchHeader*>(buf_->get_data());
-    auto ip = reinterpret_cast<rte_ipv4_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr));
-    auto udp = reinterpret_cast<rte_udp_hdr*>(buf_->get_data() + sizeof(rte_ether_hdr) +
+    auto mac = reinterpret_cast<rte_ether_hdr*>(this->get_data());
+    auto bh = reinterpret_cast<RequestBatchHeader*>(this->get_data());
+    auto ip = reinterpret_cast<rte_ipv4_hdr*>(this->get_data() + sizeof(rte_ether_hdr));
+    auto udp = reinterpret_cast<rte_udp_hdr*>(this->get_data() + sizeof(rte_ether_hdr) +
                                           sizeof(rte_ipv4_hdr));
 
     size_t packet_length =
-        static_cast<size_t>(reinterpret_cast<char*>(h_) - buf_->get_data());
+        static_cast<size_t>(reinterpret_cast<char*>(h_) - this->get_data());
+
+    #ifndef USE_ENSO
     buf_->set_length(static_cast<uint16_t>(packet_length));
+    #endif // USE_ENSO
+
     ip->total_length = rte_cpu_to_be_16(
         static_cast<uint16_t>(packet_length - sizeof(rte_ether_hdr)));
     udp->dgram_len = rte_cpu_to_be_16(static_cast<uint16_t>(
@@ -385,7 +405,7 @@ class RequestBatchBuilder {
   }
 
  private:
-  PacketBuffer* buf_;
+  T* buf_;
   RequestHeader* h_;
   uint16_t remaining_space_;
   // We use a separate count instead of num_requests in the packet data.  This

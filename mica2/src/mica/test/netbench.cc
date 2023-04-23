@@ -14,7 +14,7 @@ struct DPDKConfig : public ::mica::network::BasicDPDKConfig {
 
 struct DatagramClientConfig
     : public ::mica::datagram::BasicDatagramClientConfig {
-  typedef ::mica::network::DPDK<DPDKConfig> Network;
+  // typedef ::mica::network::DPDK<DPDKConfig> Network;
   // static constexpr bool kSkipRX = true;
   // static constexpr bool kIgnoreServerPartition = true;
   // static constexpr bool kVerbose = true;

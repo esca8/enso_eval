@@ -83,6 +83,11 @@ async def update_remote_repos(
         hostname: str, path: str, log: TextIO, excluded_files_name: str
     ) -> None:
         """Update a remote repo."""
+
+        # Create path on remote host if it does not exist.
+        host = get_host_from_hostname(hostname)
+        host.run_command(f"mkdir -p {path}", print_command=log)
+
         rsync_cmd = [
             "rsync",
             "-rlptzv",
@@ -95,7 +100,6 @@ async def update_remote_repos(
 
         subprocess.run(rsync_cmd, stdout=log, stderr=log)
 
-        # bitstream_path = "enso/scripts/enso_s10mx.sof"
         bitstream_path = "enso/scripts/alt_ehipc2_hw.sof"
 
         # Also sync the bitstream.
@@ -236,12 +240,16 @@ class Dut:
         pkt_size: int,
         max_throughput: int = 100_000_000_000,
         precision: int = 100_000_000,
+        warmup_duration: int = 5,  # seconds.
     ) -> int:
         self.wait_ready()
 
         # Warmup.
-        pktgen.start(100_000_000_000, 500_000_000)
-        pktgen.wait_transmission_done()
+        if warmup_duration > 0:
+            pps = max_throughput / ((pkt_size + 20) * 8)
+            nb_pkts = int(pps * warmup_duration)
+            pktgen.start(max_throughput, nb_pkts)
+            pktgen.wait_transmission_done()
 
         throughput = zero_loss_throughput(
             pktgen,
@@ -345,7 +353,7 @@ class EnsoEchoDut(MultiCoreDut):
         nic: EnsoNic,
         pcie_device_addr: str,
         config: dict[str, Any],
-        desc_per_pkt: bool = False,
+        notif_per_pkt: bool = False,
         cpu_clock: int = 0,
         many_dsc_queues: bool = False,
         verbose: bool = False,
@@ -355,7 +363,7 @@ class EnsoEchoDut(MultiCoreDut):
         super().__init__(cpu_clock, pcie_device_addr, config=config, **kwargs)
 
         self.nic = nic
-        self.desc_per_pkt = desc_per_pkt
+        self.notif_per_pkt = notif_per_pkt
         self.many_dsc_queues = many_dsc_queues
         self.verbose = verbose
         self.sw_instance = None
@@ -370,7 +378,7 @@ class EnsoEchoDut(MultiCoreDut):
         if self.sw_instance is not None:
             raise RuntimeError("Program already running")
 
-        if self.desc_per_pkt:
+        if self.notif_per_pkt:
             self.nic.enable_desc_per_pkt()
 
         self.apply_clock_to_cores(nb_cores)
@@ -423,7 +431,7 @@ class EnsoEchoDut(MultiCoreDut):
         # Set clocks back to maximum.
         set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
 
-        if self.desc_per_pkt:
+        if self.notif_per_pkt:
             self.nic.disable_desc_per_pkt()
 
         self.sw_instance = None
@@ -863,11 +871,7 @@ class LatencyExperiment(Experiment):
 
                 # Make sure RTT hist is enabled.
                 og_rtt_hist = self.pktgen.rtt_hist
-                # og_stats_delay = self.pktgen.stats_delay
                 self.pktgen.rtt_hist = True
-
-                # Get 10 stats samples.
-                # self.pktgen.stats_delay = self.target_duration * 1000 // 10
 
                 self.pktgen.clean_stats()
 
@@ -1106,7 +1110,6 @@ async def load_dut_nic(
     dut_log_file: TextIO,
     load_bitstream: bool,
     skip_config: bool,
-    lat: bool,
     config: dict[str, Any],
 ) -> EnsoNic:
     with console.status("Loading DUT NIC"):
@@ -1118,7 +1121,6 @@ async def load_dut_nic(
             log_file=dut_log_file,
             load_bitstream=load_bitstream,
             skip_config=skip_config,
-            latency_opt=lat,
         )
         dut_nic.get_stats()
 
@@ -1147,7 +1149,6 @@ async def load_pktgen(
 
         pktgen = EnsoGen(
             pktgen_nic,
-            multicore=True,
             pcie_addr=pcie_addr,
             log_file=pktgen_log_file,
         )
@@ -1175,7 +1176,6 @@ async def run_setup(dut_log_file: TextIO, config: dict[str, Any]) -> None:
 async def enso_experiments(
     data_dir: Path,
     load_bitstream: bool,
-    lat: bool,
     iterations: int,
     dut_log_file: TextIO,
     pktgen_log_file: TextIO,
@@ -1184,7 +1184,7 @@ async def enso_experiments(
     skip_config = not load_bitstream
 
     load_dut_nic_task = asyncio.create_task(
-        load_dut_nic(dut_log_file, load_bitstream, skip_config, lat, config)
+        load_dut_nic(dut_log_file, load_bitstream, skip_config, config)
     )
     load_pktgen_task = asyncio.create_task(
         load_pktgen(
@@ -1204,13 +1204,11 @@ async def enso_experiments(
     pktgen = await load_pktgen_task
     await run_setup_task
 
-    lat_prefix = "_lat" if lat else ""
-
     experiments: list[Experiment] = [
         LatencyExperiment(
             "Ensō RTT vs. load",
             iterations=1,
-            base_save_name=data_dir / Path(f"enso{lat_prefix}_hist.csv"),
+            base_save_name=data_dir / Path("enso_hist.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1218,9 +1216,9 @@ async def enso_experiments(
                 log_file=dut_log_file,
             ),
             pktgen=pktgen,
-            pkt_sizes=[64, 1518],
+            pkt_sizes=[64],
             nb_cores=[1],
-            queues_per_core=[4],
+            queues_per_core=[2],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True,
@@ -1239,28 +1237,26 @@ async def enso_experiments(
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1],
-            queues_per_core=[4],
+            queues_per_core=[2],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True,
         ),
         LatencyExperiment(
-            "Ensō (desc per pkt) RTT vs. load",
+            "Ensō (notification per packet) RTT vs. load",
             iterations=1,
-            base_save_name=(
-                data_dir / Path(f"enso{lat_prefix}_desc_per_pkt_hist.csv")
-            ),
+            base_save_name=(data_dir / Path("enso_notif_per_pkt_hist.csv")),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                desc_per_pkt=True,
+                notif_per_pkt=True,
                 log_file=dut_log_file,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1],
-            queues_per_core=[4],
+            queues_per_core=[2],
             cpu_clocks=[max_clock],
             throughput_loads=throughput_loads,
             always_save=True,
@@ -1268,7 +1264,26 @@ async def enso_experiments(
         ThroughputExperiment(
             "Ensō throughput vs. cores",
             iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            save_name=data_dir / Path("enso_throughput.csv"),
+            dut=EnsoEchoDut(
+                dut_nic,
+                config["devices"]["enso_dut_pcie"],
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
+            queues_per_core=[2],
+            cpu_clocks=[max_clock],
+            nb_cycles=[0],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            precision=100_000_000,
+        ),
+        ThroughputExperiment(
+            "Ensō throughput vs. packet size",
+            iterations=iterations,
+            save_name=data_dir / Path("enso_throughput.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1278,18 +1293,17 @@ async def enso_experiments(
             pktgen=pktgen,
             pkt_sizes=pkt_sizes,
             nb_cores=[1, 2, 4, 8],
-            queues_per_core=[2, 4],
+            queues_per_core=[2],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
         ThroughputExperiment(
-            "Ensō Maglev throughput (1000, 1048576)",
+            "Ensō Maglev throughput (SYN flood)",
             iterations=iterations,
             save_name=(
-                data_dir
-                / Path(f"enso{lat_prefix}_maglev_throughput_1000_1048576.csv")
+                data_dir / Path("enso_maglev_throughput_1000_1048576.csv")
             ),
             dut=EnsoMaglevDut(
                 dut_nic,
@@ -1309,12 +1323,9 @@ async def enso_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            "Ensō Maglev throughput (1000, 16)",
+            "Ensō Maglev throughput (Cached)",
             iterations=iterations,
-            save_name=(
-                data_dir
-                / Path(f"enso{lat_prefix}_maglev_throughput_1000_16.csv")
-            ),
+            save_name=(data_dir / Path("enso_maglev_throughput_1000_16.csv")),
             dut=EnsoMaglevDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1333,9 +1344,9 @@ async def enso_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
         ThroughputExperiment(
-            "Ensō throughput vs. ensō pipes",
+            "Ensō throughput vs. ensō pipes (1 core)",
             iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            save_name=data_dir / Path("enso_throughput.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1343,7 +1354,7 @@ async def enso_experiments(
                 log_file=dut_log_file,
             ),
             pktgen=pktgen,
-            pkt_sizes=pkt_sizes,
+            pkt_sizes=[64],
             nb_cores=[1],
             queues_per_core=[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024],
             cpu_clocks=[max_clock],
@@ -1354,7 +1365,7 @@ async def enso_experiments(
         ThroughputExperiment(
             "Ensō throughput vs. ensō pipes (2 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            save_name=data_dir / Path("enso_throughput.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1373,7 +1384,7 @@ async def enso_experiments(
         ThroughputExperiment(
             "Ensō throughput vs. ensō pipes (4 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            save_name=data_dir / Path("enso_throughput.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1392,7 +1403,7 @@ async def enso_experiments(
         ThroughputExperiment(
             "Ensō throughput vs. ensō pipes (8 cores)",
             iterations=iterations,
-            save_name=data_dir / Path(f"enso{lat_prefix}_throughput.csv"),
+            save_name=data_dir / Path("enso_throughput.csv"),
             dut=EnsoEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
@@ -1570,12 +1581,6 @@ async def set_remote_repos(
     help="Run experiments for DPDK instead of Ensō.",
 )
 @click.option(
-    "--lat/--tpt",
-    default=False,
-    show_default=True,
-    help="Throughput/Latency optimized (for Ensō only)",
-)
-@click.option(
     "--filter",
     "-f",
     multiple=True,
@@ -1614,7 +1619,6 @@ def main(
     data_dir,
     load_bitstream,
     dpdk,
-    lat,
     filter,
     iters,
     config_file,
@@ -1656,7 +1660,6 @@ def main(
             enso_experiments(
                 data_dir,
                 load_bitstream,
-                lat,
                 iters,
                 dut_log_file,
                 pktgen_log_file,

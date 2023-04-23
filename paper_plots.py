@@ -295,7 +295,6 @@ def bar_plot(
     width_scale=0.7,
 ):
     if len(data) == 0:
-        warn(f"No data to plot, skipping {fig_name}")
         return
 
     fig, ax = plt.subplots()
@@ -386,14 +385,10 @@ def __generic_plot_rate_vs_cores(
             else:
                 rates = throughput_by_nb_cores[nb_cores]
 
-            if len(rates) < 3:
-                warn("Not enough samples to calculate median and stddev")
-                rate_medians.append(0)
-                rate_errors.append(0)
+            if len(rates) == 0:
                 continue
 
             rates.sort()
-            rates = rates[1:-1]  # Remove min and max.
 
             median = statistics.median(rates)
             if len(rates) < 2:
@@ -404,6 +399,9 @@ def __generic_plot_rate_vs_cores(
             rate_medians.append(median)
             rate_errors.append(stddev)
 
+        if len(rate_medians) == 0:
+            continue
+
         config_summary = {
             "medians": rate_medians,
             "errors": rate_errors,
@@ -411,6 +409,9 @@ def __generic_plot_rate_vs_cores(
         }
 
         data.append(config_summary)
+
+    if len(data) == 0:
+        return
 
     sec_y_scal_factor = ((64 + 20) * 8) / 1e3
 
@@ -518,7 +519,6 @@ def __generic_plot_rate_vs_ddio_ways(
                 rates = throughput_by_ddio_ways[ddio_ways]
 
             rates.sort()
-            rates = rates[1:-1]  # Remove min and max.
 
             median = statistics.median(rates)
             if len(rates) < 2:
@@ -614,58 +614,8 @@ def plot_rate_vs_cores_vs_pkt_sizes(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
     pkt_sizes = [64, 128, 256, 512, 1024, 1518]
-
-    base_configs = {
-        # 'enso': (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
-        "e810": (E810_NAME, "dpdk_e810_throughput.csv")
-    }
-
-    base_data_filter = {
-        "enso": {
-            "queues_per_core": "2",
-            "cpu_clock": "3100000",
-            "nb_cycles": "0",
-        },
-        "e810": {
-            "queues_per_core": "1",
-            "cpu_clock": "3100000",
-            "nb_cycles": "0",
-        },
-    }
-
-    configs = {}
-    data_filter = {}
-
-    for pkt_size in pkt_sizes:
-        for base_config_key, (
-            config_name,
-            config_file,
-        ) in base_configs.items():
-            config_key = f"{base_config_key}_{pkt_size}"
-            config_name = f"{config_name} {pkt_size}B"
-            configs[config_key] = (config_name, config_file)
-            data_filter[config_key] = base_data_filter[base_config_key].copy()
-            data_filter[config_key]["pkt_size"] = str(pkt_size)
-
-    __generic_plot_rate_vs_cores(
-        data_dir,
-        dest_dir,
-        configs,
-        data_filter,
-        "rate_vs_cores_vs_pkt_sizes",
-        legend_kwargs={"loc": "lower right", "ncol": 2},
-        opts=opts,
-        use_rates=False,
-    )
-
-
-def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
-    data_dir: Path, dest_dir: Path, opts: dict
-) -> None:
-    # pkt_sizes = [64, 128, 256, 512, 1024, 1280, 1518]
-    pkt_sizes = [64, 128, 256, 512, 1024, 1518]
     nb_cores_list = [1, 2, 4, 8]
-    fig_name = "rate_vs_cores_vs_pkt_sizes_multi_plot"
+    fig_name = "rate_vs_cores_vs_pkt_sizes"
 
     base_configs = {
         "enso": (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
@@ -716,17 +666,19 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
             rate_medians = []
             rate_errors = []
+
+            valid_data = False
             for pkt_size in pkt_sizes:
                 rates = throughput_by_pkt_size[pkt_size]
 
                 if len(rates) == 0:
-                    warn(f"No data for {pkt_size}B")
                     rate_medians.append(0)
                     rate_errors.append(0)
                     continue
 
+                valid_data = True
+
                 rates.sort()
-                rates = rates[1:-1]  # Remove min and max.
 
                 median = statistics.median(rates)
                 if len(rates) < 2:
@@ -737,6 +689,9 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
                 rate_medians.append(median)
                 rate_errors.append(stddev)
 
+            if not valid_data:
+                continue
+
             config_summary = {
                 "medians": rate_medians,
                 "errors": rate_errors,
@@ -745,7 +700,6 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
             data.append(config_summary)
 
         if len(data) == 0:
-            warn(f"No data to plot, skipping {fig_name}")
             return
 
         if nb_cores == 1:
@@ -797,6 +751,8 @@ def plot_rate_vs_cores_vs_pkt_sizes_multi_plot(
 
 
 def plot_maglev(data_dir: Path, dest_dir: Path, opts: dict) -> None:
+    fig_name = "maglev"
+
     configs = {
         "enso_cached": (
             f"{SYSTEM_NAME} (Cached)",
@@ -858,7 +814,7 @@ def plot_maglev(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         dest_dir,
         configs,
         data_filter,
-        "maglev",
+        fig_name,
         use_rates=True,
         use_throughput=False,
         legend_kwargs=dict(
@@ -998,211 +954,6 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     )
 
 
-def plot_throughput_vs_cpu_clock(
-    data_dir: Path, dest_dir: Path, opts: dict
-) -> None:
-    base_configs = {
-        "enso": (
-            f"{SYSTEM_NAME_SHORT}",
-            data_dir / f"{FILE_SUFFIX}_throughput.csv",
-        ),
-        "e810": (E810_NAME, data_dir / "dpdk_e810_throughput.csv"),
-    }
-
-    base_data_filter = {
-        "enso": {
-            "queues_per_core": "4",
-            "nb_cores": "1",
-            "nb_cycles": "0",
-        },
-        "e810": {
-            "queues_per_core": "1",
-            "nb_cores": "1",
-            "nb_cycles": "0",
-        },
-    }
-
-    # pkt_sizes = [64, 128, 256, 512, 1024, 1280, 1518]
-    pkt_sizes = [64, 128, 256, 512, 1024, 1518]
-
-    for base_config_key, (config_name, config_file) in base_configs.items():
-        fig, ax = plt.subplots()
-        fig.set_size_inches(*figsize)
-
-        configs = {}
-        data_filter = {}
-        for pkt_size in pkt_sizes:
-            key = f"{base_config_key}_{pkt_size}"
-            name = f"{config_name} {pkt_size}B"
-            configs[key] = (name, config_file)
-            data_filter[key] = base_data_filter[base_config_key].copy()
-            data_filter[key]["pkt_size"] = str(pkt_size)
-
-        for config_name, (label, config_file) in configs.items():
-            seen_clocks = set()
-            throughput_by_clock = defaultdict(list)
-
-            if not config_file.exists():
-                continue
-
-            with open(config_file, newline="") as f:
-                rd = csv.DictReader(f)
-                for row in rd:
-                    if filter_row(row, data_filter[config_name]):
-                        continue
-
-                    cpu_clock = int(row["cpu_clock"]) / 1e6
-                    throughput_gbps = float(row["throughput"]) / 1e9
-                    throughput_by_clock[cpu_clock].append(throughput_gbps)
-                    seen_clocks.add(cpu_clock)
-
-            seen_clocks = list(sorted(seen_clocks, reverse=True))
-
-            throughputs_medians = []
-            throughputs_errors = []
-            for clock in seen_clocks:
-                throughputs = throughput_by_clock[clock]
-                throughputs.sort()
-                throughputs = throughputs[1:-1]  # Remove min and max.
-                median = statistics.median(throughputs)
-                if len(throughputs) < 2:
-                    stddev = 0
-                    warn("Not enough samples to calculate stddev")
-                else:
-                    stddev = statistics.stdev(throughputs)
-                throughputs_medians.append(median)
-                throughputs_errors.append(stddev)
-
-            ax.errorbar(
-                seen_clocks,
-                throughputs_medians,
-                label=label,
-                yerr=throughputs_errors,
-                marker="o",
-                markersize=2,
-                elinewidth=elinewidth,
-                capsize=capsize,
-                capthick=capthick,
-            )
-
-        ax.set_ylim(0, 105)
-
-        ax.set_xlabel("CPU clock (GHz)")
-        ax.set_ylabel("Throughput (Gbps)")
-
-        ax.tick_params("y", length=0)
-        ax.tick_params("x", length=0)
-
-        plt.legend(bbox_to_anchor=(1, 1.05))
-        fig.tight_layout(pad=tight_layout_pad)
-
-        fig_name = f"throughput_vs_cpu_clock_{base_config_key}"
-        plt.savefig(dest_dir / f"{fig_name}.pdf")
-
-        if opts.get("save_png", False):
-            plt.savefig(dest_dir / f"{fig_name}.png")
-
-
-def plot_throughput_vs_cycles(
-    data_dir: Path, dest_dir: Path, opts: dict
-) -> None:
-    base_configs = {
-        "enso": (
-            f"{SYSTEM_NAME_SHORT}",
-            data_dir / f"{FILE_SUFFIX}_throughput.csv",
-        ),
-        "e810": (E810_NAME, data_dir / "dpdk_e810_throughput.csv"),
-    }
-
-    base_data_filter = {
-        "enso": {
-            "queues_per_core": "4",
-            "nb_cores": "1",
-            "cpu_clock": "3100000",
-        },
-        "e810": {
-            "queues_per_core": "1",
-            "nb_cores": "1",
-            "cpu_clock": "3100000",
-        },
-    }
-
-    # pkt_sizes = [64, 128, 256, 512, 1024, 1518]
-    pkt_sizes = [64, 1518]
-    all_cycles = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
-
-    for base_config_key, (config_name, config_file) in base_configs.items():
-        fig, ax = plt.subplots()
-        fig.set_size_inches(*figsize)
-
-        configs = {}
-        data_filter = {}
-        for pkt_size in pkt_sizes:
-            key = f"{base_config_key}_{pkt_size}"
-            name = f"{config_name} {pkt_size}B"
-            configs[key] = (name, config_file)
-            data_filter[key] = base_data_filter[base_config_key].copy()
-            data_filter[key]["pkt_size"] = str(pkt_size)
-
-        for config_name, (label, config_file) in configs.items():
-            throughput_by_cycles = defaultdict(list)
-
-            if not config_file.exists():
-                continue
-
-            with open(config_file, newline="") as f:
-                rd = csv.DictReader(f)
-                for row in rd:
-                    if filter_row(row, data_filter[config_name]):
-                        continue
-
-                    cycles = int(row["nb_cycles"])
-                    throughput_gbps = float(row["throughput"]) / 1e9
-                    throughput_by_cycles[cycles].append(throughput_gbps)
-
-            throughputs_medians = []
-            throughputs_errors = []
-            for cycles in all_cycles:
-                throughputs = throughput_by_cycles[cycles]
-                throughputs.sort()
-                throughputs = throughputs[1:-1]  # Remove min and max.
-                median = statistics.median(throughputs)
-                if len(throughputs) < 2:
-                    stddev = 0
-                    warn("Not enough samples to calculate stddev")
-                else:
-                    stddev = statistics.stdev(throughputs)
-                throughputs_medians.append(median)
-                throughputs_errors.append(stddev)
-
-            ax.errorbar(
-                all_cycles,
-                throughputs_medians,
-                label=label,
-                yerr=throughputs_errors,
-                marker="o",
-                markersize=2,
-                elinewidth=elinewidth,
-                capsize=capsize,
-                capthick=capthick,
-            )
-
-        ax.set_ylim(0, 105)
-        ax.set_yticks([0, 20, 40, 60, 80, 100])
-
-        ax.set_xlabel("Number of cycles")
-        ax.set_ylabel("Throughput (Gbps)")
-
-        plt.legend(bbox_to_anchor=(1, 1.05))
-        fig.tight_layout(pad=tight_layout_pad)
-
-        fig_name = f"throughput_vs_cycles_{base_config_key}"
-        plt.savefig(dest_dir / f"{fig_name}.pdf")
-
-        if opts.get("save_png", False):
-            plt.savefig(dest_dir / f"{fig_name}.png")
-
-
 def _generic_subplot_rtt_vs_load(
     ax,
     data_dir: Path,
@@ -1211,12 +962,15 @@ def _generic_subplot_rtt_vs_load(
     plot_p50=False,
     plot_p99=True,
     plot_p99_9=False,
-) -> None:
+    verbose=False,
+) -> bool:
     # In Gbps.
     loads = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100]
 
     # Convert to bps.
     loads = [load * 1_000_000_000 for load in loads]
+
+    valid_data = False  # Whether we have any data to plot.
 
     for config_name, (label, base_file, csv_file_pattern) in configs.items():
         p50s = []
@@ -1277,10 +1031,11 @@ def _generic_subplot_rtt_vs_load(
             p99s.append(p99)
             p99_9s.append(p99_9)
 
-        print(label)
-        for tpt, mean, p50, p99 in zip(throughputs, means, p50s, p99s):
-            print("throughput:", tpt, "mean:", mean, "p50:", p50, "p99:", p99)
-        print("")
+        if verbose:
+            print(label)
+            for tpt, mean, p50, p99 in zip(throughputs, means, p50s, p99s):
+                print("tpt:", tpt, "mean:", mean, "p50:", p50, "p99:", p99)
+            print("")
 
         # Filter out zero throughput (that means that there were packet drops).
         means = [m for m, t in zip(means, throughputs) if t > 0]
@@ -1289,7 +1044,11 @@ def _generic_subplot_rtt_vs_load(
         p99_9s = [p for p, t in zip(p99_9s, throughputs) if t > 0]
         throughputs = [t for t in throughputs if t > 0]
 
+        if len(throughputs) == 0:
+            continue
+
         if plot_p99_9:
+            valid_data = True
             ax.plot(
                 throughputs,
                 p99_9s,
@@ -1297,6 +1056,7 @@ def _generic_subplot_rtt_vs_load(
                 label=f"{label} 99.9\\textsuperscript{{th}} pctl.",
             )
         if plot_p99:
+            valid_data = True
             ax.plot(
                 throughputs,
                 p99s,
@@ -1304,12 +1064,16 @@ def _generic_subplot_rtt_vs_load(
                 label=f"{label} 99\\textsuperscript{{th}} pctl.",
             )
         if plot_p50:
+            valid_data = True
             ax.plot(
                 throughputs,
                 p50s,
                 linewidth=linewidth,
                 label=f"{label} 50\\textsuperscript{{th}} pctl.",
             )
+
+    if not valid_data:
+        return False
 
     ax.set_ylim(0, 50)
     ax.tick_params("y", length=0)
@@ -1318,212 +1082,7 @@ def _generic_subplot_rtt_vs_load(
     ax.set_xlabel("Offered load (Gbps)")
     ax.set_ylabel(r"Latency ({\textmu}s)")
 
-
-def plot_rtt_vs_load(
-    data_dir: Path, dest_dir: Path, opts: dict, lat_opt=False
-):
-    if lat_opt:
-        fig_name = "rtt_vs_load_lat_opt"
-        enso_prefix = f"{FILE_SUFFIX}_lat"
-    else:
-        fig_name = "rtt_vs_load"
-        enso_prefix = FILE_SUFFIX
-
-    q_per_core = 2
-
-    enso_configs = {
-        "enso_64": (
-            f"{SYSTEM_NAME_SHORT} 64B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-64_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-        "enso_128": (
-            f"{SYSTEM_NAME_SHORT} 128B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-128_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-        "enso_256": (
-            f"{SYSTEM_NAME_SHORT} 256B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-256_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-        "enso_512": (
-            f"{SYSTEM_NAME_SHORT} 512B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-512_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-        "enso_1024": (
-            f"{SYSTEM_NAME_SHORT} 1024B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-1024_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-        "enso_1518": (
-            f"{SYSTEM_NAME_SHORT} 1518B",
-            f"{enso_prefix}_hist.csv",
-            f"{enso_prefix}_hist-1518_1_{q_per_core}_3100000_{{load}}.csv",
-        ),
-    }
-    enso_data_filter = {
-        "enso_64": {
-            "pkt_size": "64",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-        "enso_128": {
-            "pkt_size": "128",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-        "enso_256": {
-            "pkt_size": "256",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-        "enso_512": {
-            "pkt_size": "512",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-        "enso_1024": {
-            "pkt_size": "1024",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-        "enso_1518": {
-            "pkt_size": "1518",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
-        },
-    }
-
-    e810_configs = {
-        "e810_64": (
-            "E810 64B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-64_1_1_3100000_{load}.csv",
-        ),
-        "e810_128": (
-            "E810 128B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-128_1_1_3100000_{load}.csv",
-        ),
-        "e810_256": (
-            "E810 256B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-256_1_1_3100000_{load}.csv",
-        ),
-        "e810_512": (
-            "E810 512B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-512_1_1_3100000_{load}.csv",
-        ),
-        "e810_1024": (
-            "E810 1024B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-1024_1_1_3100000_{load}.csv",
-        ),
-        "e810_1518": (
-            "E810 1518B",
-            "dpdk_e810_hist.csv",
-            "dpdk_e810_hist-1518_1_1_3100000_{load}.csv",
-        ),
-    }
-    e810_data_filter = {
-        "e810_64": {"pkt_size": "64", "queues_per_core": "1", "nb_cores": "1"},
-        "e810_128": {
-            "pkt_size": "128",
-            "queues_per_core": "1",
-            "nb_cores": "1",
-        },
-        "e810_256": {
-            "pkt_size": "256",
-            "queues_per_core": "1",
-            "nb_cores": "1",
-        },
-        "e810_512": {
-            "pkt_size": "512",
-            "queues_per_core": "1",
-            "nb_cores": "1",
-        },
-        "e810_1024": {
-            "pkt_size": "1024",
-            "queues_per_core": "1",
-            "nb_cores": "1",
-        },
-        "e810_1518": {
-            "pkt_size": "1518",
-            "queues_per_core": "1",
-            "nb_cores": "1",
-        },
-    }
-
-    pkt_sizes = [64, 1518]
-    filtered_configs = {p: {} for p in pkt_sizes}
-    for pkt_size in pkt_sizes:
-        for k, v in enso_configs.items():
-            if str(pkt_size) in k:
-                filtered_configs[pkt_size][k] = v
-
-        for k, v in e810_configs.items():
-            if str(pkt_size) in k:
-                filtered_configs[pkt_size][k] = v
-
-    fig, axes = plt.subplots(nrows=1, ncols=len(pkt_sizes), sharey=True)
-
-    for ax, (pkt_size, config) in zip(axes, filtered_configs.items()):
-        _generic_subplot_rtt_vs_load(
-            ax,
-            data_dir,
-            config,
-            (enso_data_filter | e810_data_filter),
-            plot_p50=True,
-            plot_p99=True,
-        )
-        ax.set_ylabel(None)
-        ax.tick_params("y", length=0)
-        ax.tick_params("x", length=0)
-        ax.annotate(
-            f"{pkt_size}B packets",
-            xy=(0.01, 0.85),
-            xycoords="axes fraction",
-            horizontalalignment="left",
-            verticalalignment="bottom",
-        )
-
-    axes[0].set_xticks([0, 25, 50, 75, 100])
-    axes[1].set_xticks([0, 25, 50, 75, 100])
-
-    axes[0].set_ylabel(r"Latency ({\textmu}s)")
-    axes[0].set_yticks([0, 10, 20, 30, 40, 50])
-
-    fig.set_size_inches(width, height)
-    handles, labels = axes[0].get_legend_handles_labels()
-    labels = [
-        lb.replace(SYSTEM_NAME_SHORT, SYSTEM_NAME).replace(
-            f" {pkt_sizes[0]}B", ""
-        )
-        # lb.replace(f' {pkt_sizes[0]}B', '')
-        for lb in labels
-    ]
-    fig.legend(
-        handles,
-        labels,
-        loc="lower right",
-        ncol=2,
-        bbox_to_anchor=(0, 0.72, 1, 1),
-    )
-
-    # We need to leave space for the legend on top.
-    fig.tight_layout(rect=(0, 0, 1, 0.76), pad=0.0)
-
-    plt.savefig(dest_dir / f"{fig_name}.pdf")
-
-    if opts.get("save_png", False):
-        plt.savefig(dest_dir / f"{fig_name}.png")
-
-
-def plot_rtt_vs_load_lat_opt(data_dir: Path, dest_dir: Path, opts: dict):
-    plot_rtt_vs_load(data_dir, dest_dir, opts, lat_opt=True)
+    return True
 
 
 def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
@@ -1600,10 +1159,8 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
                 mmio_writes.append(mmio_wr)
 
             dma_reads.sort()
-            dma_reads = dma_reads[1:-1]  # Remove min and max.
 
             dma_writes.sort()
-            dma_writes = dma_writes[1:-1]  # Remove min and max.
 
             dma_rd_median = statistics.median(dma_reads)
             dma_wr_median = statistics.median(dma_writes)
@@ -1639,7 +1196,6 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         data.append(config_summary)
 
     if len(data) == 0:
-        warn("No data to plot, skipping pcie_bw")
         return
 
     xtick_labels = nb_cores_list
@@ -1664,7 +1220,6 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         )
 
     if len(data) == 0:
-        warn(f"No data to plot, skipping {fig_name}")
         return
 
     bar_subplot(
@@ -1719,9 +1274,12 @@ def plot_rtt_vs_load_reactive_notif(
     fig, ax = plt.subplots()
     fig.set_size_inches(width * 0.8, height * 0.6)
 
-    _generic_subplot_rtt_vs_load(
+    valid_data = _generic_subplot_rtt_vs_load(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
+
+    if not valid_data:
+        return
 
     plt.legend(bbox_to_anchor=(1, 1.05))
 
@@ -1744,7 +1302,7 @@ def plot_rtt_vs_load_pref_notif(
     enso_prefix = FILE_SUFFIX
     enso_lat_opt_prefix = f"{FILE_SUFFIX}_prefetch"
 
-    q_per_core = 4
+    q_per_core = 2
 
     configs = {
         "enso_64": (
@@ -1780,9 +1338,12 @@ def plot_rtt_vs_load_pref_notif(
     fig, ax = plt.subplots()
     fig.set_size_inches(width * 0.9, height * 0.7)
 
-    _generic_subplot_rtt_vs_load(
+    valid_data = _generic_subplot_rtt_vs_load(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
+
+    if not valid_data:
+        return
 
     plt.legend(bbox_to_anchor=(1, 1.05))
 
@@ -1797,9 +1358,7 @@ def plot_rtt_vs_load_pref_notif(
         plt.savefig(dest_dir / f"{fig_name}.png")
 
 
-def plot_rate_vs_nb_pkt_queues(
-    data_dir: Path, dest_dir: Path, opts: dict
-) -> None:
+def plot_rate_vs_nb_pipes(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     configs = {
         "single_dsc_queue_1": (
             "1 core",
@@ -1844,11 +1403,6 @@ def plot_rate_vs_nb_pkt_queues(
             "nb_cores": "8",
             "nb_cycles": "0",
         },
-        # 'multiple_dsc_queue': {
-        #     'pkt_size': '64',
-        #     'cpu_clock': '3100000',
-        #     'nb_cores': '1',
-        # }
     }
 
     nb_queues_list = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
@@ -1874,6 +1428,8 @@ def plot_rate_vs_nb_pkt_queues(
 
         rate_medians = []
         rate_errors = []
+
+        valid_data = False
         for nb_queues in nb_queues_list:
             rates = rate_by_nb_queues[nb_queues]
 
@@ -1882,8 +1438,9 @@ def plot_rate_vs_nb_pkt_queues(
                 rate_errors.append(0)
                 continue
 
+            valid_data = True
+
             rates.sort()
-            rates = rates[1:-1]  # Remove min and max.
             median = statistics.median(rates)
             if len(rates) < 2:
                 stddev = 0
@@ -1892,6 +1449,9 @@ def plot_rate_vs_nb_pkt_queues(
                 stddev = statistics.stdev(rates)
             rate_medians.append(median)
             rate_errors.append(stddev)
+
+        if not valid_data:
+            continue
 
         config_summary = {
             "medians": rate_medians,
@@ -1912,7 +1472,7 @@ def plot_rate_vs_nb_pkt_queues(
         "Packet rate (Mpps)",
         xtick_labels,
         data,
-        "rate_vs_nb_pkt_queues",
+        "rate_vs_nb_pipes",
         dest_dir,
         opts,
         set_figsize=my_figsize,
@@ -1920,77 +1480,6 @@ def plot_rate_vs_nb_pkt_queues(
         width_scale=0.8,
         on_end=set_ticks,
     )
-
-
-def plot_latency_cdf(data_dir: Path, dest_dir: Path, opts: dict) -> None:
-    # Data parameters.
-    configs = [
-        (SYSTEM_NAME, f"{FILE_SUFFIX}_hist-64_1_2_3100000_1000000000.csv"),
-        (E810_NAME, "dpdk_e810_hist-64_1_1_3100000_1000000000.csv"),
-    ]
-
-    fig, ax = plt.subplots()
-    fig.set_size_inches(*figsize_third)
-
-    max_p99 = 0
-    min_p0 = np.inf
-
-    for config_name, csv_file in configs:
-        file_path = data_dir / csv_file
-
-        if not file_path.exists():
-            continue
-
-        data = np.loadtxt(file_path, delimiter=",")
-        x = data[:, 0]  # Bins
-        y = data[:, 1]  # Number of elements in each bin.
-
-        # Sort by bins.
-        order = x.argsort()
-        x = x[order]
-        y = y[order]
-
-        # Normalize counters.
-        y /= y.sum()
-
-        cumsum_y = np.cumsum(y)
-
-        # Convert from ns to us.
-        x /= 1e3
-
-        p50 = x[np.searchsorted(cumsum_y, 0.5)]
-        p99 = x[np.searchsorted(cumsum_y, 0.99)]
-        p99_9 = x[np.searchsorted(cumsum_y, 0.999)]
-        p99_99 = x[np.searchsorted(cumsum_y, 0.9999)]
-
-        print(config_name, "RTT percentiles:")
-        print(f"50%: {p50} us")
-        print(f"99%: {p99} us")
-        print(f"99.9%: {p99_9} us")
-        print(f"99.99%: {p99_99} us")
-
-        ax.plot(x, cumsum_y, linewidth=linewidth, label=config_name)
-        max_p99 = max(max_p99, p99)
-        min_p0 = min(min_p0, x[0])
-
-    fig_name = "latency_cdf"
-
-    if max_p99 == 0 or min_p0 == np.inf:
-        warn(f"No data to plot, skipping {fig_name}")
-        return
-
-    ax.set_xlabel(r"Latency ({\textmu}s)")
-    ax.set_ylabel("CDF")
-    ax.set_xlim(math.floor(min_p0), math.ceil(max_p99))
-    fig.tight_layout(pad=tight_layout_pad)
-
-    # plt.legend(loc='upper left', fontsize=doc.footnotesize)
-    plt.legend(loc="lower right")
-
-    plt.savefig(dest_dir / f"{fig_name}.pdf")
-
-    if opts.get("save_png", False):
-        plt.savefig(dest_dir / f"{fig_name}.png")
 
 
 def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
@@ -2005,7 +1494,6 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     config_file_path = data_dir / config_file
 
     if not config_file_path.exists():
-        warn(f"No data to plot, skipping {fig_name}")
         return
 
     with open(config_file_path, newline="") as f:
@@ -2065,7 +1553,6 @@ def plot_mica_latency(
     config_file_path = data_dir / config_file
 
     if not config_file_path.exists():
-        warn(f"No data to plot, skipping {fig_name}")
         return
 
     with open(config_file_path, newline="") as f:
@@ -2124,7 +1611,6 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     file_path = data_dir / file_name
 
     if not file_path.exists():
-        warn(f"No data to plot, skipping {file_name}")
         return
 
     with open(file_path, newline="") as f:
@@ -2290,22 +1776,16 @@ def main(data_dir, plot_dir, pick, png):
         plots = [
             plot_rate_vs_cores,
             plot_rate_vs_cores_vs_pkt_sizes,
-            plot_rate_vs_cores_vs_pkt_sizes_multi_plot,
             plot_maglev,
-            # plot_throughput_vs_cpu_clock,
-            # plot_throughput_vs_cycles,
-            plot_rtt_vs_load,
-            # plot_rtt_vs_load_lat_opt,
-            plot_pcie_bw,
+            # plot_pcie_bw,
             plot_rtt_vs_load_reactive_notif,
             plot_rtt_vs_load_pref_notif,
-            plot_rate_vs_nb_pkt_queues,
-            # plot_latency_cdf,
-            plot_mica_throughput,
-            plot_mica_latency,
-            plot_log_monitor,
-            plot_motivation_pcie_bw,
-            plot_motivation_cache,
+            plot_rate_vs_nb_pipes,
+            # plot_mica_throughput,
+            # plot_mica_latency,
+            # plot_log_monitor,
+            # plot_motivation_pcie_bw,
+            # plot_motivation_cache,
         ]
     else:
         function_name = f"plot_{pick}"

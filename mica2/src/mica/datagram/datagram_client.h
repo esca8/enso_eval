@@ -23,7 +23,11 @@ namespace mica {
 namespace datagram {
 struct BasicDatagramClientConfig {
   // The network type.
+  #ifdef USE_ENSO
+  typedef ::mica::network::Enso Network;
+  #else
   typedef ::mica::network::DPDK<> Network;
+  #endif
 
   // User argument type for requsts.
   typedef struct {
@@ -253,9 +257,19 @@ class DatagramClient {
   struct RXTXState {
     EndpointId eid;
 
+    #ifdef USE_ENSO
+    enso::RxPipe* rx_pipe;
+    enso::TxPipe* tx_pipe;
+    #endif // USE_ENSO
+
     // Pending TX request packets for a local endpoint.
     struct PendingTX {
+      #ifdef USE_ENSO
+      uint8_t* start_tx_buffer;
+      uint8_t* current_tx_buffer;
+      #else
       std::array<PacketBuffer*, StaticConfig::kTXBurst> bufs;
+      #endif // USE_ENSO
       uint16_t count;
       uint64_t oldest_time;
     } pending_tx;
@@ -345,8 +359,13 @@ class DatagramClient {
   static void directory_proc_wrapper(void* arg);
   void directory_proc();
 
+  #ifdef USE_ENSO
+  void probe_send(RXTXState& rx_tx_state, ServerEndpointInfo& sei);
+  bool probe_receive(RXTXState& rx_tx_state, ServerEndpointInfo& sei);
+  #else
   void probe_send(EndpointId eid, ServerEndpointInfo& sei);
   bool probe_receive(EndpointId eid, ServerEndpointInfo& sei);
+  #endif // USE_ENSO
 
   void update_remote_eid();
 
@@ -367,17 +386,32 @@ class DatagramClient {
                                    const Argument& arg);
 
   // Pending request batch management.
+  #ifdef USE_ENSO
+  void make_new_pending_request_batch(RXTXState& rx_tx_state,
+                                      PendingRequestBatch& prb);
+  #else
   void make_new_pending_request_batch(PendingRequestBatch& prb);
+  #endif // USE_ENSO
+
   void release_pending_request_batch(PendingRequestBatch& prb);
+
+  #ifdef USE_ENSO
+  void flush_pending_request_batch(RXTXState& rx_tx_state,
+                                   uint32_t server_index,
+                                   PendingRequestBatch& prb, uint64_t now);
+  #else
   void flush_pending_request_batch(ThreadState& thread_state,
                                    uint32_t server_index,
                                    PendingRequestBatch& prb, uint64_t now);
+  #endif // USE_ENSO
 
   // TX packet handling.
   void check_pending_tx_full(RXTXState& rx_tx_state);
+  #ifndef USE_ENSO
   void check_pending_tx_min(RXTXState& tx_state);
-  void check_pending_tx_timeout(RXTXState& rx_tx_state, uint64_t now);
   void release_pending_tx(RXTXState& rx_tx_state);
+  #endif // USE_ENSO
+  void check_pending_tx_timeout(RXTXState& rx_tx_state, uint64_t now);
 
   // Diagnosis.
   void reset_status();

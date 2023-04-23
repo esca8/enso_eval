@@ -41,6 +41,7 @@ ADD_DEFINITIONS(-Wno-unused-function)
 
 ADD_DEFINITIONS(-march=native)
 ADD_DEFINITIONS(-pthread)
+ADD_DEFINITIONS(-mavx)
 
 ADD_DEFINITIONS(-g)
 
@@ -73,19 +74,6 @@ ELSE(LTO)
   MESSAGE(WARNING "Link time optimization is DISABLED (to enable, run `cmake .. -DLTO=ON`). Performance will be low.")
 
 ENDIF(LTO)
-
-
-# IF(AVX2)
-
-#   MESSAGE(STATUS "AVX2 is enabled (to disable, run `cmake .. -DAVX2=OFF`)")
-#   ADD_DEFINITIONS(-mavx2)
-#   SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -mavx2")
-
-# ELSE(LTO)
-
-#   MESSAGE(WARNING "AVX2 is DISABLED (to enable, run `cmake .. -DAVX2=ON`). Performance will be low.")
-
-# ENDIF(AVX2)
 
 
 IF(DPDK)
@@ -139,17 +127,27 @@ SET(LIBRARIES ${LIBRARIES} rt numa pthread)
 SET(LIBRARIES ${LIBRARIES} curl)
 # SET(LIBRARIES ${LIBRARIES} boost_coroutine boost_system)
 
-
+INCLUDE_DIRECTORIES($ENV{ENSO_PATH}/include)
 
 IF(LTO)
 
   IF(DPDK)
 
-    ADD_EXECUTABLE(server src/mica/test/server.cc ${SOURCES})
-    TARGET_LINK_LIBRARIES(server ${LIBRARIES})
+    ADD_EXECUTABLE(server_enso src/mica/test/server.cc ${SOURCES})
+    TARGET_COMPILE_DEFINITIONS(server_enso PRIVATE USE_ENSO)
+    TARGET_LINK_LIBRARIES(server_enso ${LIBRARIES})
+    TARGET_LINK_LIBRARIES(server_enso $ENV{ENSO_BUILD_PATH}/libenso.a)
 
-    ADD_EXECUTABLE(netbench src/mica/test/netbench.cc ${SOURCES})
-    TARGET_LINK_LIBRARIES(netbench ${LIBRARIES})
+    ADD_EXECUTABLE(server_dpdk src/mica/test/server.cc ${SOURCES})
+    TARGET_LINK_LIBRARIES(server_dpdk ${LIBRARIES})
+
+    ADD_EXECUTABLE(netbench_enso src/mica/test/netbench.cc ${SOURCES})
+    TARGET_COMPILE_DEFINITIONS(netbench_enso PRIVATE USE_ENSO)
+    TARGET_LINK_LIBRARIES(netbench_enso ${LIBRARIES})
+    TARGET_LINK_LIBRARIES(netbench_enso $ENV{ENSO_BUILD_PATH}/libenso.a)
+
+    ADD_EXECUTABLE(netbench_dpdk src/mica/test/netbench.cc ${SOURCES})
+    TARGET_LINK_LIBRARIES(netbench_dpdk ${LIBRARIES})
 
   ENDIF(DPDK)
 

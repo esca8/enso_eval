@@ -17,7 +17,6 @@
 #include <unistd.h>
 #include "mica/util/config.h"
 #include "mica/util/lcore.h"
-#include "mica/network/packet_io.h"
 #include "mica/network/network_addr.h"
 
 // Configuration file entries for DPDK:
@@ -60,13 +59,11 @@ struct BasicDPDKConfig {
 };
 
 template <class StaticConfig = BasicDPDKConfig>
-class DPDK : public PacketIOInterface {
+class DPDK {
  public:
   struct PacketBuffer : public rte_mbuf {
    public:
     uint16_t get_length() const { return rte_pktmbuf_data_len(this); }
-    uint16_t get_headroom() const { return rte_pktmbuf_headroom(this); }
-    uint16_t get_tailroom() const { return rte_pktmbuf_tailroom(this); }
 
     char* get_data() { return rte_pktmbuf_mtod(this, char*); }
     const char* get_data() const { return rte_pktmbuf_mtod(this, const char*); }
@@ -77,10 +74,6 @@ class DPDK : public PacketIOInterface {
       rte_pktmbuf_pkt_len(this) = rte_pktmbuf_data_len(this) = len;
       assert(rte_pktmbuf_is_contiguous(this));
     }
-    char* prepend(uint16_t len) { return rte_pktmbuf_prepend(this, len); }
-    char* append(uint16_t len) { return rte_pktmbuf_append(this, len); }
-    char* adj(uint16_t len) { return rte_pktmbuf_adj(this, len); }
-    char* trim(uint16_t len) { return rte_pktmbuf_trim(this, len); }
 
     PacketBuffer(const PacketBuffer& o) = delete;
     PacketBuffer& operator=(const PacketBuffer& o) = delete;
@@ -142,8 +135,6 @@ class DPDK : public PacketIOInterface {
   void init_eal(uint64_t core_mask);
   void init_mempool();
 
-  static uint16_t get_port_numa_id(uint16_t port_id);
-
   void add_endpoint(uint16_t lcore_id, uint16_t port_id);
 
   struct Port {
@@ -170,6 +161,6 @@ class DPDK : public PacketIOInterface {
 }
 }
 
-#include "mica/network/dpdk_impl.h"
+#include "mica/network/dpdk/dpdk_impl.h"
 
 #endif

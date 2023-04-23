@@ -61,10 +61,17 @@ void DatagramServer<StaticConfig>::generate_server_info() {
   for (size_t i = 0; i < eids.size(); i++) {
     auto& ei = network_->get_endpoint_info(eids[i]);
     if (i != 0) oss << ',';
+    #ifdef USE_ENSO
+    oss << '[' << eids[i] << ',' << ei.owner_lcore_id << ",\""
+        << ::mica::network::NetworkAddress::str_mac_addr(network_->get_mac_addr()) << "\",\""
+        << ::mica::network::NetworkAddress::str_ipv4_addr(network_->get_ip_addr()) << "\","
+        << ei.udp_port << ']';
+    #else
     oss << '[' << eids[i] << ',' << ei.owner_lcore_id << ",\""
         << ::mica::network::NetworkAddress::str_mac_addr(ei.mac_addr) << "\",\""
         << ::mica::network::NetworkAddress::str_ipv4_addr(ei.ipv4_addr) << "\","
         << ei.udp_port << ']';
+    #endif // USE_ENSO
   }
   oss << ']';
 
@@ -125,6 +132,19 @@ void DatagramServer<StaticConfig>::run() {
   reset_status();
 
   // Launch workers.
+  #ifdef USE_ENSO
+  std::vector<std::thread> workers(lcore_count);
+  for (size_t id = 1; id < lcore_count; id++) {
+    workers[id] = std::thread(&DatagramServer<
+      StaticConfig>::worker_proc, this, id);
+  }
+  worker_proc(0);
+
+  // Wait for completion
+  for (size_t idx = 1; idx < workers.size(); idx++) {
+    workers[idx].join();
+  }
+  #else
   std::vector<std::pair<DatagramServer<StaticConfig>*, uint16_t>> args(
       lcore_count);
   for (uint16_t lcore_id = 0; lcore_id < lcore_count; lcore_id++) {
@@ -139,6 +159,7 @@ void DatagramServer<StaticConfig>::run() {
   worker_proc_wrapper(&args[0]);
 
   rte_eal_mp_wait_lcore();
+  #endif // USE_ENSO
 
   // Clean up.
   stopping_ = true;
@@ -146,6 +167,7 @@ void DatagramServer<StaticConfig>::run() {
   dir_client_->unregister_server();
 }
 
+#ifndef USE_ENSO
 template <class StaticConfig>
 int DatagramServer<StaticConfig>::worker_proc_wrapper(void* arg) {
   auto v =
@@ -154,6 +176,7 @@ int DatagramServer<StaticConfig>::worker_proc_wrapper(void* arg) {
   v->first->worker_proc(v->second);
   return 0;
 }
+#endif // USE_ENSO
 
 template <class StaticConfig>
 void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
@@ -166,7 +189,7 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
   {
     auto eids = network_->get_endpoints();
     for (size_t i = 0; i < eids.size(); i++) {
-      auto& ei = network_->get_endpoint_info(eids[i]);
+      const auto& ei = network_->get_endpoint_info(eids[i]);
       if (ei.owner_lcore_id == lcore_id) my_eids.push_back(eids[i]);
     }
   }
@@ -176,12 +199,28 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
     return;
   }
 
-  // Initialize RX/TX states.
+  // RX/TX states.
   std::vector<RXTXState> rx_tx_states(my_eids.size());
   for (size_t i = 0; i < my_eids.size(); i++) {
-    rx_tx_states[i].eid = my_eids[i];
     rx_tx_states[i].pending_tx.count = 0;
+    rx_tx_states[i].eid = my_eids[i];
   }
+
+  #ifdef USE_ENSO
+  auto device = enso::Device::Create(my_eids.size());
+  for (size_t i = 0; i < my_eids.size(); i++) {
+    auto rx_pipe = device->AllocateRxPipe();
+    assert(rx_pipe != nullptr); // Sanity check
+
+    rx_pipe->set_context(&(rx_tx_states[i]));
+    const auto& ei = network_->get_endpoint_info(my_eids[i]);
+    rx_pipe->Bind(ei.udp_port, 0, network_->get_ip_addr(), 0, SOCK_DGRAM);
+
+    auto tx_pipe = device->AllocateTxPipe();
+    assert(tx_pipe != nullptr); // Sanity check
+    rx_tx_states[i].tx_pipe = tx_pipe;
+  }
+  #endif // USE_ENSO
 
   uint64_t last_status_report = stopwatch_.now();
   uint32_t report_status_check = 0;
@@ -191,6 +230,30 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
 
   size_t next_index = 0;
   while (!stopping_) {
+
+    #ifdef USE_ENSO
+    enso::RxPipe* rx_pipe = device->NextRxPipeToRecv();
+    if (rx_pipe == nullptr) { continue; }
+
+    auto bufs = rx_pipe->RecvPkts(::mica::network::Enso::kRXBurst);
+    RXTXState* rx_tx_state = (RXTXState*) rx_pipe->context();
+    uint64_t now = stopwatch_.now();
+
+    ra.setup(rx_tx_state, bufs, now);
+    processor_->process(ra);
+    rx_pipe->Clear();
+
+    // Perform TX
+    uint32_t tx_size = (rx_tx_state->pending_tx.current_tx_buffer -
+                        rx_tx_state->pending_tx.start_tx_buffer);
+    if (tx_size > 0) {
+      rx_tx_state->tx_pipe->SendAndFree(tx_size);
+      printf("lcore %2zu: sent %" PRIu16 " packets\n",
+             lcore_id, rx_tx_state->pending_tx.count);
+    }
+    rx_tx_state->pending_tx.count = 0;
+
+    #else
     auto& rx_tx_state = rx_tx_states[next_index];
 
     // Choose the next endpoint.
@@ -200,6 +263,7 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
     std::array<PacketBuffer*, StaticConfig::kRXBurst> bufs;
     uint16_t count =
         network_->receive(rx_tx_state.eid, bufs.data(), StaticConfig::kRXBurst);
+
     uint64_t now = stopwatch_.now();
 
     if (count > 0) {
@@ -214,6 +278,7 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
 
     check_pending_tx_min(rx_tx_state);
     check_pending_tx_timeout(rx_tx_state, now);
+    #endif // USE_ENSO
 
     // See if we need to report the status.
     if (lcore_id == 0 && ++report_status_check >= report_status_check_max) {
@@ -232,9 +297,12 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
   }
 
   // Clean up.
+  #ifndef USE_ENSO
   for (auto& rx_tx_state : rx_tx_states) release_pending_tx(rx_tx_state);
+  #endif // USE_ENSO
 }
 
+#ifndef USE_ENSO
 template <class StaticConfig>
 void DatagramServer<StaticConfig>::check_pending_tx_full(
     RXTXState& rx_tx_state) {
@@ -283,6 +351,7 @@ void DatagramServer<StaticConfig>::release_pending_tx(RXTXState& rx_tx_state) {
   for (uint16_t i = 0; i < rx_tx_state.pending_tx.count; i++)
     network_->release(rx_tx_state.pending_tx.bufs[i]);
 }
+#endif // USE_ENSO
 
 template <class StaticConfig>
 void DatagramServer<StaticConfig>::reset_status() {
@@ -295,7 +364,7 @@ void DatagramServer<StaticConfig>::reset_status() {
   auto eids = network_->get_endpoints();
   for (size_t i = 0; i < eids.size(); i++) {
     auto eid = eids[i];
-    auto& ei = network_->get_endpoint_info(eid);
+    const auto& ei = network_->get_endpoint_info(eid);
     endpoint_stats_[eid].last_rx_bursts = ei.rx_bursts;
     endpoint_stats_[eid].last_rx_packets = ei.rx_packets;
     endpoint_stats_[eid].last_tx_bursts = ei.tx_bursts;
@@ -340,7 +409,7 @@ void DatagramServer<StaticConfig>::report_status(double time_diff) {
   auto eids = network_->get_endpoints();
   for (size_t i = 0; i < eids.size(); i++) {
     auto eid = eids[i];
-    auto& ei = network_->get_endpoint_info(eid);
+    const auto& ei = network_->get_endpoint_info(eid);
     {
       uint64_t v = ei.rx_bursts;
       uint64_t& last_v = endpoint_stats_[eid].last_rx_bursts;
@@ -404,18 +473,49 @@ DatagramServer<StaticConfig>::RequestAccessor::RequestAccessor(
     DatagramServer<StaticConfig>* server, WorkerStats* worker_stats,
     uint16_t lcore_id)
     : server_(server), worker_stats_(worker_stats), lcore_id_(lcore_id) {
+  #ifndef USE_ENSO
   make_new_pending_response_batch();
+  #endif // USE_ENSO
 }
 
 template <class StaticConfig>
 DatagramServer<StaticConfig>::RequestAccessor::~RequestAccessor() {
   // Ensure we have processed all input packets.
+  #ifdef USE_ENSO
+  assert(buf_iter_ == bufs_.end());
+  #else
   assert(next_packet_index_to_parse_ == packet_count_);
+  #endif // USE_ENSO
   assert(next_index_to_prepare_ == next_index_to_retire_);
 
   release_pending_response_batch();
 }
 
+#ifdef USE_ENSO
+template <class StaticConfig>
+void DatagramServer<StaticConfig>::RequestAccessor::setup(
+    RXTXState* rx_tx_state,
+    enso::RxPipe::MessageBatch<enso::PktIterator> bufs,
+    uint64_t now) {
+  rx_tx_state_ = rx_tx_state;
+  bufs_ = bufs;
+  buf_iter_ = bufs_.begin();
+  now_ = now;
+
+  #ifdef USE_ENSO
+  uint8_t* buffer = rx_tx_state_->tx_pipe->AllocateBuf(
+      1536 /** ROUNDED_ETHER_MAX_LEN */ *
+      ::mica::network::Enso::kTXBurst);
+
+  rx_tx_state_->pending_tx.current_tx_buffer = buffer;
+  rx_tx_state_->pending_tx.start_tx_buffer = buffer;
+  make_new_pending_response_batch();
+  #endif // USE_ENSO
+
+  next_index_to_prepare_ = 0;
+  next_index_to_retire_ = 0;
+}
+#else
 template <class StaticConfig>
 void DatagramServer<StaticConfig>::RequestAccessor::setup(
     RXTXState* rx_tx_state,
@@ -430,6 +530,7 @@ void DatagramServer<StaticConfig>::RequestAccessor::setup(
   next_index_to_prepare_ = 0;
   next_index_to_retire_ = 0;
 }
+#endif // USE_ENSO
 
 template <class StaticConfig>
 bool DatagramServer<StaticConfig>::RequestAccessor::prepare(size_t index) {
@@ -553,9 +654,11 @@ void DatagramServer<StaticConfig>::RequestAccessor::retire(size_t index) {
     make_new_pending_response_batch();
   }
 
+  #ifndef USE_ENSO
   // Release the request that is no longer used.
   if (last_in_packet)
     server_->network_->release(requests_[index & kParsedRequestMask].src_buf);
+  #endif // USE_ENSO
 
   // Update stats.
   worker_stats_->num_operations_done++;
@@ -567,6 +670,56 @@ void DatagramServer<StaticConfig>::RequestAccessor::retire(size_t index) {
 
 template <class StaticConfig>
 bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
+  #ifdef USE_ENSO
+  while (buf_iter_ != bufs_.end()) {
+    auto buf = *buf_iter_;
+    RequestBatchReader<uint8_t> r(buf);
+
+    if (!r.is_valid() || !r.is_request()) {
+      if (StaticConfig::kVerbose)
+        printf("lcore %2zu: prepare_requests: invalid packet\n",
+               ::mica::util::lcore.lcore_id());
+      continue;
+    }
+
+    auto org_next_index_to_prepare = next_index_to_prepare_;
+
+    while (r.find_next()) {
+      assert(
+          static_cast<size_t>(next_index_to_prepare_ - next_index_to_retire_) <
+          kMaxParsedRequestCount);
+
+      auto& pr = requests_[next_index_to_prepare_ & kParsedRequestMask];
+
+      pr.src_buf = buf;
+      pr.operation = static_cast<uint8_t>(r.get_operation());
+      pr.key_hash = r.get_key_hash();
+      pr.key = r.get_key();
+      pr.key_length = static_cast<uint8_t>(r.get_key_length());
+      pr.value = r.get_value();
+      pr.value_length = static_cast<uint32_t>(r.get_value_length());
+      pr.opaque = r.get_opaque();
+      pr.last_in_packet = 0;
+
+      next_index_to_prepare_++;
+    }
+
+    if (org_next_index_to_prepare == next_index_to_prepare_) {
+      // An (effectively) empty request batch
+      continue;
+    }
+
+    // Release the request batch only after all requests in it have been
+    // processed.
+    auto last_prepared =
+        (next_index_to_prepare_ + kParsedRequestMask) & kParsedRequestMask;
+    requests_[last_prepared].last_in_packet = 1;
+
+    // Prepare only one request batch.
+    ++buf_iter_;
+    return true;
+  }
+  #else
   while (next_packet_index_to_parse_ < packet_count_) {
     // Prefetch the next packet.
     if (static_cast<uint16_t>(next_packet_index_to_parse_ + 1) !=
@@ -628,6 +781,7 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
     // Prepare only one request batch.
     return true;
   }
+  #endif // USE_ENSO
 
   return false;
 }
@@ -635,6 +789,10 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
 template <class StaticConfig>
 void DatagramServer<
     StaticConfig>::RequestAccessor::make_new_pending_response_batch() {
+  #ifdef USE_ENSO
+  pending_response_batch_.b = RequestBatchBuilder<uint8_t>(
+    rx_tx_state_->pending_tx.current_tx_buffer);
+  #else
   auto buf = server_->network_->allocate();
   assert(buf != nullptr);
 
@@ -644,12 +802,15 @@ void DatagramServer<
   // __builtin_prefetch(buf->get_data() + 192, 1, 0);
 
   pending_response_batch_.b = RequestBatchBuilder<PacketBuffer>(buf);
+  #endif // USE_ENSO
 }
 
 template <class StaticConfig>
 void DatagramServer<
     StaticConfig>::RequestAccessor::release_pending_response_batch() {
+  #ifndef USE_ENSO
   server_->network_->release(pending_response_batch_.b.get_buffer());
+  #endif // USE_ENSO
 }
 
 template <class StaticConfig>
@@ -674,11 +835,19 @@ void DatagramServer<StaticConfig>::RequestAccessor::
     rx_tx_state_->pending_tx.oldest_time = now_;
 
   // Moves the buffer to PendingTX.
+  #ifdef USE_ENSO
+  rx_tx_state_->pending_tx.current_tx_buffer = (
+    enso::get_next_pkt(rx_tx_state_->pending_tx.current_tx_buffer));
+  #else
   rx_tx_state_->pending_tx.bufs[rx_tx_state_->pending_tx.count] =
       pending_response_batch_.b.get_buffer();
+  #endif // USE_ENSO
+
   rx_tx_state_->pending_tx.count++;
 
+  #ifndef USE_ENSO
   server_->check_pending_tx_full(*rx_tx_state_);
+  #endif // USE_ENSO
 }
 }
 }

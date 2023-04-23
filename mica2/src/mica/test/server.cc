@@ -13,7 +13,6 @@ struct PartitionsConfig : public ::mica::processor::BasicPartitionsConfig {
 struct DatagramServerConfig
     : public ::mica::datagram::BasicDatagramServerConfig {
   typedef ::mica::processor::Partitions<PartitionsConfig> Processor;
-  typedef ::mica::network::DPDK<DPDKConfig> Network;
   // static constexpr bool kVerbose = true;
 };
 

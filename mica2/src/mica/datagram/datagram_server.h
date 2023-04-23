@@ -6,7 +6,8 @@
 #include <thread>
 #include "mica/util/config.h"
 #include "mica/processor/partitions.h"
-#include "mica/network/dpdk.h"
+#include "mica/network/dpdk/dpdk.h"
+#include "mica/network/enso/enso.h"
 #include "mica/directory/directory_client.h"
 #include "mica/util/stopwatch.h"
 #include "mica/datagram/datagram_protocol.h"
@@ -30,7 +31,11 @@ struct BasicDatagramServerConfig {
   typedef ::mica::processor::Partitions<> Processor;
 
   // The network type.
+  #ifdef USE_ENSO
+  typedef ::mica::network::Enso Network;
+  #else
   typedef ::mica::network::DPDK<> Network;
+  #endif // USE_ENSO
 
   // The maximum number of LCore to support.
   // static constexpr size_t kMaxLCoreCount = 64;
@@ -85,8 +90,17 @@ class DatagramServer {
   struct RXTXState {
     EndpointId eid;
 
+    #ifdef USE_ENSO
+    enso::TxPipe* tx_pipe;
+    #endif // USE_ENSO
+
     struct PendingTX {
+      #ifdef USE_ENSO
+      uint8_t* start_tx_buffer;
+      uint8_t* current_tx_buffer;
+      #else
       std::array<PacketBuffer*, StaticConfig::kTXBurst> bufs;
+      #endif // USE_ENSO
       uint16_t count;
       uint64_t oldest_time;
     } pending_tx;
@@ -115,14 +129,18 @@ class DatagramServer {
   void directory_proc();
 
   // Main worker.
+  #ifndef USE_ENSO
   static int worker_proc_wrapper(void* arg);
+  #endif
   void worker_proc(uint16_t lcore_id);
 
   // TX packet handling.
+  #ifndef USE_ENSO
   void check_pending_tx_full(RXTXState& tx_state);
   void check_pending_tx_min(RXTXState& tx_state);
   void check_pending_tx_timeout(RXTXState& tx_state, uint64_t now);
   void release_pending_tx(RXTXState& tx_state);
+  #endif
 
   // Diagnosis.
   void reset_status();
@@ -135,9 +153,14 @@ class DatagramServer {
                     WorkerStats* worker_stats, uint16_t lcore_id);
     ~RequestAccessor();
 
+    #ifdef USE_ENSO
+    void setup(RXTXState* rx_tx_state,
+               enso::RxPipe::MessageBatch<enso::PktIterator> bufs, uint64_t now);
+    #else
     void setup(RXTXState* rx_tx_state,
                std::array<PacketBuffer*, StaticConfig::kRXBurst>* bufs,
                size_t packet_count, uint64_t now);
+    #endif // USE_ENSO
 
     bool prepare(size_t index);
     Operation get_operation(size_t index);
@@ -162,8 +185,13 @@ class DatagramServer {
     uint16_t lcore_id_;
 
     RXTXState* rx_tx_state_;
+    #ifdef USE_ENSO
+    enso::RxPipe::MessageBatch<enso::PktIterator> bufs_;
+    enso::PktIterator buf_iter_;
+    #else
     std::array<PacketBuffer*, StaticConfig::kRXBurst>* bufs_;
     size_t packet_count_;
+    #endif // USE_ENSO
     uint64_t now_;
 
     struct ParsedRequest {
@@ -199,7 +227,9 @@ class DatagramServer {
     std::array<ParsedRequest, kMaxParsedRequestCount> requests_;
     PendingResponseBatch pending_response_batch_;
 
+    #ifndef USE_ENSO
     uint16_t next_packet_index_to_parse_;
+    #endif // USE_ENSO
     uint16_t next_index_to_prepare_;
     uint16_t next_index_to_retire_;  // Used for diagnosis only.
   };

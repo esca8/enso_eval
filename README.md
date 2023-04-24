@@ -21,7 +21,7 @@ You need two or three machines to run the experiments.
 - **Packet Generator:** This is the machine that will generate traffic and receive it back from the DUT.
 - **Client:** This is the machine that will run the experiment script and coordinate both the DUT and the Packet Generator machines. It may be the same as the Packet Generator machine or, for instance, your laptop. The Client machine should have SSH access to both the DUT and the Packet Generator machines.
 
-To profile Ensō, the DUT machine and the Packet Generator machine should be equipped with an Intel Stratix 10 MX FPGA and be connected back to back.
+The DUT machine and the Packet Generator machine should be equipped with an Intel Stratix 10 MX FPGA and be connected back to back.
 
 ### Requirements
 
@@ -33,7 +33,7 @@ If Python3.9 or later is not available in your distribution, you may install the
 
 #### Plots
 
-Plotting the results of experiments requires some extra dependencies (LaTeX). On Ubuntu, you may install the required dependencies by running:
+Plotting the results of the experiments requires some extra dependencies (LaTeX). On Ubuntu, you may install the required dependencies by running:
 
 ```bash
 sudo apt install texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra cm-super dvipng
@@ -78,7 +78,7 @@ The script will also automatically clone the Ensō repository, install some pyth
 
 After running the script you should edit the generated `experiment_config.toml` file to specify the host names of the DUT and Packet Generator machines as well as other details about the environment such as PCIe addresses and FPGA IDs. Refer to the comments on the configuration file itself for more details about each option that you need to configure.
 
-Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. Since running the complete set of automated experiments may take a long time (~8h), we recommend that you run the `experiment.py` script with the `--setup-only` option to skip the experiments and make sure that everything is setup correctly. For example:
+Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. We will show how to run the complete set of experiments in the [next section](#detailed-instructions). For now, you should run the `experiment.py` script with the `--setup-only` option to skip the experiments and make sure that everything is setup correctly. For example:
 
 ```bash
 python3 experiment.py . --setup-only
@@ -93,6 +93,8 @@ To define the helper variables in your shell, run the command bellow in the **cl
 ```bash
 source <(python3 set_constants.py)
 ```
+
+Environment variables are only defined in the current shell session. If you open a new terminal window, remember to run the command above again.
 
 ### Running a simple echo experiment
 
@@ -125,7 +127,7 @@ To setup the DUT machine's Ensō NIC:
 - `--host $DUT_HOSTNAME`: This specifies the host name of the DUT machine as defined in the `~/.ssh/config` file (e.g., `host_a` or `host_b` in the [example above](#ssh-connectivity)).
 - `--fpga $ENSO_DUT_FPGA_ID`: This specifies the FPGA ID to use on the DUT machine.
 
-After the commands finish running, you will be presented with a JTAG console for both FPGAs. You can leave the consoles open as we will use them to check NIC statistics later.
+After the commands finish running, you will be presented with a JTAG console for both FPGAs. You can leave the consoles open as we will use them to check NIC statistics later. You should open a new terminal window to run the next steps.
 
 Before moving on, check if the FPGAs are listed as PCIe devices. You can do so by running `enso/scripts/list_enso_nics.sh` on both machines. If an FPGA is listed as a USB device but not as a PCIe device, you should reboot the machine and run the above command again for the corresponding machine.[^2]
 
@@ -146,7 +148,7 @@ sudo ./build/software/examples/echo 1 2 0
 
 This will run the echo server with one CPU core, two pipes and will not busy loop for each packet. You can later try changing the number of CPU cores, pipes per core, and cycles per packet to see how it affects performance (remember to also change EnsōGen's input pcap accordingly).
 
-After the echo server is running, you can run EnsōGen to send packets. You can specify any pcap file as input to EnsōGen. For convenience, we provide some sample pcaps that you can use in `enso/scripts/sample_pcaps`. These pcaps are composed of packets with the destination IP and port that match the echo server's default bind.
+After the echo server is running, you can run EnsōGen to send packets. You may specify any pcap file as input to EnsōGen. For convenience, we provide some sample pcaps that you can use in `enso/scripts/sample_pcaps`. These pcaps are composed of packets with the destination IP and port that match the echo server's default bind.
 
 Start by sending 1000 packets:
 
@@ -177,7 +179,7 @@ You can also have EnsōGen send an unlimited number of packets by suppressing th
 ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
 
 cd $PKTGEN_ENSO_PATH
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO  # Note that we do not use --count here.
 ```
 
 If your CPU is powerful enough, you should see that the echo server is sending and receiving packets at full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) while using a single core! (You may run `htop` on the DUT machine to check the CPU utilization.)
@@ -186,9 +188,7 @@ You may now stop EnsōGen by pressing `Ctrl+C`. After EnsōGen stops, you can st
 
 ## Detailed Instructions
 
-We now describe how to reproduce the main claims in the paper. Assuming that you have followed the previous instructions to configure [SSH connectivity](#ssh-connectivity) and to [setup the environment](#setup), you should now be able to run the experiments associated with each claim automatically and plot the corresponding figures.
-
-At a high level, you will use the `experiment.py` script to run the experiments associated with each claim automatically and the `paper_plots.py` script to generate the corresponding figures.
+We now describe how to reproduce the main claims in the paper. Assuming that you have followed the previous instructions to configure [SSH connectivity](#ssh-connectivity) and to [setup the environment](#setup), you should now be able to run the experiments associated with each claim automatically (using `experiment.py`) and plot the corresponding figures (using `paper_plots.py`).
 
 ### Claims
 
@@ -256,7 +256,7 @@ tail -f pktgen.log
 
 ## Other experiments
 
-This repository also contains the necessary code to reproduce the other experiments in the paper's evaluation. This includes the remaining applications that we ported to run on Ensō as well as the baseline experiments to evaluate the E810 NIC with DPDK.
+This repository also contains the necessary code to reproduce the other experiments in the paper's evaluation. This includes the baseline experiments to evaluate the E810 NIC with DPDK as well as the the remaining applications that we ported to run on Ensō.
 
 ### Evaluating the E810 with DPDK
 
@@ -276,4 +276,4 @@ This repository also includes the following applications:
 - [Log Monitor with Hyperscan](log_monitor)
 - [Network Telemetry with NitroSketch](nitrosketch)
 
-All applications work on both Ensō and DPDK. You can refer to the README files in each application's directory for instructions on how to run them.
+All applications work with both Ensō and DPDK. You can refer to the README files in each application's directory for instructions on how to run them.

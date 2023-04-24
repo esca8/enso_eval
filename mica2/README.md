@@ -1,92 +1,97 @@
-MICA 2
-======
+# MICA 2
 
-A fast in-memory key-value store.
+A fast in-memory key-value store adapted from [efficient/mica2](https://github.com/efficient/mica2). Ported to be compatible with an uplifted DPDK version (20.11 LTS), as well as the high-performance [Ensō](https://github.com/crossroadsfpga/enso) streaming interface.
 
-Requirements
-------------
+## Building
+1. Install dependencies. This port known to work with `Ubuntu 16.04+`, `g++ 9.0+`, `Python 3.6+`, `CMake v3.5+`, `DPDK 20.11.7`, `etcd v2.3.3+`, and `Ensō 0.3.1`. Other versions of these packages are untested, but may still work.
 
- * Linux x86\_64 >= 3.0
- * Intel CPU >= Sandy Bridge (Haswell or more recent recommended)
- * Hugepage (2 GiB) support
+2. To build the networked client and server applications, in the root `mica2` directory, run:
+   ```bash
+   mkdir build && cd build
+   cmake ..
+   make -j
+   ```
+    If compilation was successful, you should see four executables in the `build` directory: `server_enso`, `server_dpdk`, `client_enso`, and `client_dpdk`.
 
-Dependencies for compilation
-----------------------------
+## Running
 
- * g++ >= 5.3
- * cmake >= 2.8
- * make >= 3.81
- * libnuma-dev >= 2.0
- * libcurl-dev >= 7.35
- * DPDK >= 16.11
- * libsqlite3-dev >= 3.0 (with -DSQLITE=ON)
+Assuming that you are ssh'ing from a local machine into a remote DUT-style setup, for this step you may find it convenient to open four terminal windows side-by-side. We will use two of those terminals to start/stop etcd instances on the two remote machines, while the other two terminals will be used to run the MICA server and client applications, respectively.
 
-Dependencies for execution
---------------------------
+### Common Setup
+1. *Generate the JSON configuration files for the MICA server and client*. On the **server** machine, from the root `mica2` directory, run the following command:
+   ```bash
+   cd build
+   cp src/mica/test/config_server.py .
+   python3 config_server.py 1 1 # Args: SERVER_NUM_CORES, SERVER_ENDPOINTS_PER_CORE
+   cd ..
+   ```
+   The first argument to `config_server.py` indicates the number of cores that the MICA server should be allocated, while the second argument indicates the number of endpoints per core. You may sweep `SERVER_NUM_CORES` (to evaluate how K/V store throughput scales with core count), but we recommend keeping `SERVER_ENDPOINTS_PER_CORE` fixed to 1 (yields the highest throughput for both Ensō and DPDK). At this point, the `mica2/build` directory should contain a file called `server.json` representing the MICA server configuration.
 
- * bash >= 4.0
- * python >= 3.4
- * etcd >= 2.2
+   Similarly, on the **client** machine, from the root `mica2` directory, run:
+   ```bash
+   cd build
+   cp src/mica/test/config_client.py .
+   python3 config_client.py 2 1 # Args: CLIENT_NUM_CORES, CLIENT_ENDPOINTS_PER_CORE
+   cd ..
+   ```
+   The arguments to `config_server.py` follow the same format as described above. We recommend setting `CLIENT_NUM_CORES` to `2 * SERVER_NUM_CORES` to ensure that the client (traffic generator) is not the bottleneck. As before, `CLIENT_ENDPOINTS_PER_CORE` can be fixed to 1. The above snippet of code creates a file called `netbench.json` in the `mica2/build` directory representing the MICA client configuration. 
 
-Compiling DPDK
---------------
+2. *Start etcd instances on both the server and client machines*. On the **server** machine, start an etcd cluster which the client can connect to. The can be achieved via a command that looks like this:
+   ```bash
+   sudo killall etcd; rm -r server.etcd; etcd --name server \
+       --initial-advertise-peer-urls http://${SERVER_IP}:2380 \
+       --listen-peer-urls http://${SERVER_IP}:2380 \
+       --listen-client-urls http://${SERVER_IP}:2379,http://127.0.0.1:2379 \
+       --advertise-client-urls http://${SERVER_IP}:2379 --initial-cluster-token cluster-1 \
+       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380 \
+       --initial-cluster-state new
+   ```
 
-         * cd dpdk-16.11
-         * make config T=x86_64-native-linuxapp-gcc
-         # Optimization: try to increase "CONFIG_RTE_MEMPOOL_CACHE_MAX_SIZE" to 4096 in build/.config (but it can also break mempool initialization)
-         * make -j
+   Similarly, on the **client** machine, start an etcd instance to connect to the server:
+   ```bash
+   sudo killall etcd; rm -r client.etcd; etcd --name client \
+       --initial-advertise-peer-urls http://${CLIENT_IP}:2380 \
+       --listen-peer-urls http://${CLIENT_IP}:2380 \
+       --listen-client-urls http://${CLIENT_IP}:2379,http://127.0.0.1:2379 \
+       --advertise-client-urls http://${CLIENT_IP}:2379  --initial-cluster-token cluster-1 \
+       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380 \
+       --initial-cluster-state new
+   ```
+   where `${SERVER_IP}` and `${CLIENT_IP}` should be replaced by the appropriate server and client IP addresses, respectively. If successful, both instances should produce output that looks like this:
+   ```bash
+   ...
+   etcdserver: set the initial cluster version to 2.3
+   ```
 
-Compiling MICA
---------------
+### Running with Ensō
 
-         * cd mica2/build
-         * ln -s ../../dpdk-16.11 ./dpdk
-         * cmake ..
-         * make -j
+3. If you are using the Ensō-based versions of the server or client (or both), you must first run the `enso` command on the corresponding machine(s) as described [here](https://crossroadsfpga.github.io/enso/running/#loading-the-bitstream-and-configuring-the-nic).
 
-Setting up the general environment
-----------------------------------
+### Running the MICA Client and Server
 
-         * cd mica2/build
-         * ln -s src/mica/test/*.json .
-         * ../script/setup.sh 8192 8192    # 2 NUMA nodes, 16 Ki pages (32 GiB)
-         * killall etcd; ../../etcd-v2.2.1-linux-amd64/etcd &
+4. On the **server** machine, from the `mica2/build` directory, do: `sudo ./server_enso` to run the Ensō-based server, or `sudo ./server_dpdk` to run the DPDK-based MICA server.
 
-Setting up the DPDK environment
--------------------------------
+5. Similarly, on the **client** machine, from the `mica2/build` directory, do: `sudo ./client_enso ${CLIENT_NUM_CORES} 0` to run the Ensō-based MICA client, or `sudo ./client_dpdk ${CLIENT_NUM_CORES} 0` to run the DPDK-based MICA client.
 
-         * sudo modprobe uio
-         * sudo insmod dpdk/build/kmod/igb_uio.ko
-         * dpdk/tools/dpdk_nic_bind.py --status
-         * sudo dpdk/tools/dpdk_nic_bind.py --force -b igb_uio 0000:02:00.0 0000:02:00.1 0000:04:00.0 0000:04:00.1 0000:83:00.0 0000:83:00.1 0000:84:00.0 0000:84:00.1
-         * sudo dpdk/tools/dpdk_nic_bind.py --force -b igb_uio 0000:01:00.0 0000:01:00.1 0000:03:00.0 0000:03:00.1 0000:42:00.0 0000:42:00.1 0000:43:00.0 0000:43:00.1
-         * sudo dpdk/tools/dpdk_nic_bind.py --force -b igb_uio 0000:03:00.0 0000:03:00.1
+    **Important**: If you are using the DPDK versions of either binary, you will need to supply standard DPDK EAL arguments as well. The command for the DPDK-based executable will look something like this:
+    ```bash
+    sudo ./bin/server_dpdk -l 0-${CLIENT_NUM_CORES-1} -m 4 -- ${CLIENT_NUM_CORES} 0
+    ```
 
-Running microbench
-------------------
+## License
 
-         * cd mica2/build
-         * sudo ./microbench 0.00          # 0.00 = uniform key popularity
+    Copyright 2014, 2015, 2016, 2017 Carnegie Mellon University
 
-Authors
--------
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
 
-Hyeontaek Lim (hl@cs.cmu.edu)
+        http://www.apache.org/licenses/LICENSE-2.0
 
-License
--------
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
 
-        Copyright 2014, 2015, 2016, 2017 Carnegie Mellon University
-
-        Licensed under the Apache License, Version 2.0 (the "License");
-        you may not use this file except in compliance with the License.
-        You may obtain a copy of the License at
-
-            http://www.apache.org/licenses/LICENSE-2.0
-
-        Unless required by applicable law or agreed to in writing, software
-        distributed under the License is distributed on an "AS IS" BASIS,
-        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-        See the License for the specific language governing permissions and
-        limitations under the License.
-
+Authors: Hyeontaek Lim (hl@cs.cmu.edu)

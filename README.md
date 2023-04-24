@@ -216,7 +216,7 @@ Here is the summary of each claim, their associated figure name in `paper_plots.
 | **#4** Ensō scales to more than 1000 pipes with 4 cores but throughput drops when using more than 32 pipes with a single core and the most pessimistic workload. | `rate_vs_nb_pipes` | - `"Ensō throughput vs. ensō pipes (1 core)"`<br/>- `"Ensō throughput vs. ensō pipes (2 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (4 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (8 cores)"`| 20 min |
 | **#5** Ensō can achieve 100&thinsp;Gbps throughput regardless of number of cores and packet sizes. | `rate_vs_cores_vs_pkt_sizes` | - `"Ensō throughput vs. packet size"` | 9 min |
 | **#6** Ensō's implementation of [Google's Maglev load balancer](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud) reaches 148.8&thinsp;Mpps with four cores for both the cached and the SYN-Flood workload. | `maglev` | - `"Ensō Maglev throughput (SYN flood)"`<br/>- `"Ensō Maglev throughput (Cached)"` | 7 min |
-| **All claims (avoiding redundant experiments)** | | | 45 min |
+| **All claims (avoiding redundant experiments)** | | | 42 min |
 
 ### Running the Experiments
 
@@ -250,7 +250,7 @@ If you run `paper_plots.py` without `--pick`, it will try to produce all the plo
 
 All throughput experiments rely on the [RFC 2544](https://tools.ietf.org/html/rfc2544) methodology. They use a binary search to find the maximum throughput that can be sustained without packet loss. This adds substantial time to the experiments, as we automatically try up to $\log_2(1000) \approx 10$ different rates to find the maximum rate that can be sustained without loss (for 100&thinsp;Gbps with 0.1&thinsp;Gbps precision). In the paper, we also repeat each binary search 10 times (i.e., requiring up to 100 sample per configuration in total).
 
-To speed things up, `experiment.py` will run only a single binary search for each configuration by default. This saves time when evaluating the artifact but it might make the results more noisy compared to the 10 searches per configuration that we use in the paper. To run the experiments with more iterations, you may pass `--iters <number of iterations>` to the `experiment.py` script. But be aware that running all experiments using 10 iterations per configuration will take around 8 hours to run.
+To speed things up, `experiment.py` will run only a single binary search for each configuration by default. This saves time when evaluating the artifact but it might make the results more noisy compared to the 10 searches per configuration that we use in the paper. To run the experiments with more iterations, you may pass `--iters <number of iterations>` to the `experiment.py` script. But be aware that running all experiments using 10 iterations per configuration will take around 7 hours to run.
 
 ### Logs
 

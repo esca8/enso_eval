@@ -140,7 +140,9 @@ Before moving on, check if the FPGAs are listed as PCIe devices. You can do so b
 Now that both FPGAs are loaded and configured, you should run the echo server. To do so, run the following commands:
 
 ```bash
+# Ensure that you are at the enso_eval repo and that you have defined the helper environment variables.
 cd <enso_eval repo>
+source <(python3 set_constants.py)
 
 # SSH to the DUT machine and bring the helper environment variables along.
 ssh -t $DUT_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
@@ -157,7 +159,9 @@ After the echo server is running, you can run EnsōGen to send packets. You may 
 Start by sending 1000 packets:
 
 ```bash
+# Ensure that you are at the enso_eval repo and that you have defined the helper environment variables.
 cd <enso_eval repo>
+source <(python3 set_constants.py)
 
 # SSH to the pktgen machine and bring the helper environment variables along.
 ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
@@ -182,7 +186,9 @@ You should pay attention to the first two counters: `IN_PKT` and `OUT_PKT`. Thes
 You can also have EnsōGen send an unlimited number of packets by suppressing the `--count` option. This will send packets until you press `Ctrl+C` on the EnsōGen terminal. Let's use this to verify the throughput of the echo server:
 
 ```bash
+# Ensure that you are at the enso_eval repo and that you have defined the helper environment variables.
 cd <enso_eval repo>
+source <(python3 set_constants.py)
 
 ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
 

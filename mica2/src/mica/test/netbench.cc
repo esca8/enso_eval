@@ -144,12 +144,12 @@ int worker_proc(void* arg) {
 }
 
 int main(int argc, const char* argv[]) {
-  if (argc != 2) {
-    printf("%s ZIPF-THETA\n", argv[0]);
+  if (argc != 3) {
+    printf("%s NCORES ZIPF-THETA\n", argv[0]);
     return EXIT_FAILURE;
   }
 
-  double zipf_theta = atof(argv[1]);
+  double zipf_theta = atof(argv[2]);
 
   ::mica::util::lcore.pin_thread(0);
 
@@ -165,10 +165,12 @@ int main(int argc, const char* argv[]) {
   Client client(config.get("client"), &network, &dir_client);
   client.discover_servers();
 
+  #ifdef USE_ENSO
+  uint16_t lcore_count = atoi(argv[1]);
+  #else
   uint16_t lcore_count =
       static_cast<uint16_t>(::mica::util::lcore.lcore_count());
 
-  #ifndef USE_ENSO
   // Reset stats.
   rte_eth_stats_reset(0);
   rte_eth_xstats_reset(0);

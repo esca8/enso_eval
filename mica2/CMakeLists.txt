@@ -127,8 +127,6 @@ SET(LIBRARIES ${LIBRARIES} rt numa pthread)
 SET(LIBRARIES ${LIBRARIES} curl)
 # SET(LIBRARIES ${LIBRARIES} boost_coroutine boost_system)
 
-INCLUDE_DIRECTORIES($ENV{ENSO_PATH}/include)
-
 IF(LTO)
 
   IF(DPDK)
@@ -136,7 +134,7 @@ IF(LTO)
     ADD_EXECUTABLE(server_enso src/mica/test/server.cc ${SOURCES})
     TARGET_COMPILE_DEFINITIONS(server_enso PRIVATE USE_ENSO)
     TARGET_LINK_LIBRARIES(server_enso ${LIBRARIES})
-    TARGET_LINK_LIBRARIES(server_enso $ENV{ENSO_BUILD_PATH}/libenso.a)
+    TARGET_LINK_LIBRARIES(server_enso "enso")
 
     ADD_EXECUTABLE(server_dpdk src/mica/test/server.cc ${SOURCES})
     TARGET_LINK_LIBRARIES(server_dpdk ${LIBRARIES})
@@ -144,7 +142,7 @@ IF(LTO)
     ADD_EXECUTABLE(netbench_enso src/mica/test/netbench.cc ${SOURCES})
     TARGET_COMPILE_DEFINITIONS(netbench_enso PRIVATE USE_ENSO)
     TARGET_LINK_LIBRARIES(netbench_enso ${LIBRARIES})
-    TARGET_LINK_LIBRARIES(netbench_enso $ENV{ENSO_BUILD_PATH}/libenso.a)
+    TARGET_LINK_LIBRARIES(netbench_enso "enso")
 
     ADD_EXECUTABLE(netbench_dpdk src/mica/test/netbench.cc ${SOURCES})
     TARGET_LINK_LIBRARIES(netbench_dpdk ${LIBRARIES})

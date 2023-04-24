@@ -1205,6 +1205,50 @@ async def enso_experiments(
     await run_setup_task
 
     experiments: list[Experiment] = [
+        ThroughputExperiment(
+            "Ensō Maglev throughput (SYN flood)",
+            iterations=iterations,
+            save_name=(
+                data_dir / Path("enso_maglev_throughput_1000_1048576.csv")
+            ),
+            dut=EnsoMaglevDut(
+                dut_nic,
+                config["devices"]["enso_dut_pcie"],
+                nb_backends=1000,
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
+            queues_per_core=[4],
+            cpu_clocks=[max_clock],
+            nb_cycles=[0],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            precision=100_000_000,
+            pktgen_args=dict(nb_src=1, nb_dst=1048576),
+        ),
+        ThroughputExperiment(
+            "Ensō Maglev throughput (Cached)",
+            iterations=iterations,
+            save_name=(data_dir / Path("enso_maglev_throughput_1000_16.csv")),
+            dut=EnsoMaglevDut(
+                dut_nic,
+                config["devices"]["enso_dut_pcie"],
+                nb_backends=1000,
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1, 2, 4, 8],
+            queues_per_core=[4],
+            cpu_clocks=[max_clock],
+            nb_cycles=[0],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            precision=100_000_000,
+            pktgen_args=dict(nb_src=1, nb_dst=16),
+        ),
         LatencyExperiment(
             "Ensō RTT vs. load",
             iterations=1,
@@ -1298,50 +1342,6 @@ async def enso_experiments(
             nb_cycles=[0],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
-        ),
-        ThroughputExperiment(
-            "Ensō Maglev throughput (SYN flood)",
-            iterations=iterations,
-            save_name=(
-                data_dir / Path("enso_maglev_throughput_1000_1048576.csv")
-            ),
-            dut=EnsoMaglevDut(
-                dut_nic,
-                config["devices"]["enso_dut_pcie"],
-                nb_backends=1000,
-                config=config,
-                log_file=dut_log_file,
-            ),
-            pktgen=pktgen,
-            pkt_sizes=[64],
-            nb_cores=[1, 2, 4, 8],
-            queues_per_core=[4],
-            cpu_clocks=[max_clock],
-            nb_cycles=[0],
-            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-            precision=100_000_000,
-            pktgen_args=dict(nb_src=1, nb_dst=1048576),
-        ),
-        ThroughputExperiment(
-            "Ensō Maglev throughput (Cached)",
-            iterations=iterations,
-            save_name=(data_dir / Path("enso_maglev_throughput_1000_16.csv")),
-            dut=EnsoMaglevDut(
-                dut_nic,
-                config["devices"]["enso_dut_pcie"],
-                nb_backends=1000,
-                config=config,
-                log_file=dut_log_file,
-            ),
-            pktgen=pktgen,
-            pkt_sizes=[64],
-            nb_cores=[1, 2, 4, 8],
-            queues_per_core=[4],
-            cpu_clocks=[max_clock],
-            nb_cycles=[0],
-            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-            precision=100_000_000,
-            pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
         ThroughputExperiment(
             "Ensō throughput vs. ensō pipes (1 core)",
@@ -1458,7 +1458,7 @@ async def dpdk_experiments(
 
     experiments: list[Experiment] = [
         ThroughputExperiment(
-            "DPDK Maglev throughput (1000, 1048576)",
+            "DPDK Maglev throughput (SYN flood)",
             iterations=iterations,
             save_name=(
                 data_dir
@@ -1482,7 +1482,7 @@ async def dpdk_experiments(
             pktgen_args=dict(nb_src=1, nb_dst=1048576),
         ),
         ThroughputExperiment(
-            "DPDK Maglev throughput (1000, 16)",
+            "DPDK Maglev throughput (Cached)",
             iterations=iterations,
             save_name=(
                 data_dir
@@ -1505,6 +1505,25 @@ async def dpdk_experiments(
             precision=100_000_000,
             pktgen_args=dict(nb_src=1, nb_dst=16),
         ),
+        LatencyExperiment(
+            "DPDK RTT vs. load",
+            iterations=1,
+            base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_hist.csv"),
+            dut=DpdkEchoDut(
+                config["hosts"]["dut"],
+                config["devices"]["dpdk_dut_pcie"],
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=pkt_sizes,
+            nb_cores=[1],
+            queues_per_core=[1],
+            cpu_clocks=[max_clock],
+            throughput_loads=throughput_loads,
+            always_save=True,
+            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
+        ),
         ThroughputExperiment(
             "DPDK throughput vs. cores",
             iterations=iterations,
@@ -1523,25 +1542,6 @@ async def dpdk_experiments(
             nb_cycles=[0],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
-            pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
-        ),
-        LatencyExperiment(
-            "DPDK RTT vs. load",
-            iterations=1,
-            base_save_name=data_dir / Path(f"dpdk_{dpdk_type}_hist.csv"),
-            dut=DpdkEchoDut(
-                config["hosts"]["dut"],
-                config["devices"]["dpdk_dut_pcie"],
-                config=config,
-                log_file=dut_log_file,
-            ),
-            pktgen=pktgen,
-            pkt_sizes=pkt_sizes,
-            nb_cores=[1],
-            queues_per_core=[1],
-            cpu_clocks=[max_clock],
-            throughput_loads=throughput_loads,
-            always_save=True,
             pktgen_args=dict(nb_src=1, nb_dst=nb_dst),
         ),
     ]

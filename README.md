@@ -6,11 +6,9 @@
   <img align="right" width="200" alt="Enso" src="./docs/assets/enso-black.svg">
 </picture>
 
-Ensō is a high-performance streaming interface for NIC-application communication. Here you will find the scripts and instructions to run the experiments in the [OSDI '23](https://www.usenix.org/conference/osdi23) paper. We also include the applications modified to use Ensō that we use as part of the evaluation. Refer to the [Ensō repository](https://github.com/crossroadsfpga/enso/) for Ensō's source code and to the [Ensō documentation](https://crossroadsfpga.github.io/enso/) for more information on how to use Ensō for your own projects.
+Ensō is a high-performance streaming interface for NIC-application communication. Here you will find the scripts and instructions to reproduce the main claims in the [OSDI '23](https://www.usenix.org/conference/osdi23) paper. We also include the applications modified to use Ensō that we use as part of the evaluation. Refer to the [Ensō repository](https://github.com/crossroadsfpga/enso/) for Ensō's source code and to the [Ensō documentation](https://crossroadsfpga.github.io/enso/) for more information on how to use Ensō for your own projects.
 
-The instructions are split into two sections. The [first section](#getting-started-instructions) gives instructions on how to setup the environment and manually run an experiment using an echo server. The [second section](#detailed-instructions) gives instructions on how to automatically run experiments to verify the main claims in the paper.
-
- run the complete set of experiments.
+The instructions are split into two sections. The [first section](#getting-started-instructions) explains how to setup the environment and manually run an experiment using an echo server. The [second section](#detailed-instructions) explains how to automatically run experiments to verify the main claims in the paper.
 
 ## Getting Started Instructions
 
@@ -23,15 +21,23 @@ You need two or three machines to run the experiments.
 - **Packet Generator:** This is the machine that will generate traffic and receive it back from the DUT.
 - **Client:** This is the machine that will run the experiment script and coordinate both the DUT and the Packet Generator machines. It may be the same as the Packet Generator machine or, for instance, your laptop. The Client machine should have SSH access to both the DUT and the Packet Generator machines.
 
-To profile Ensō, the DUT machine and the Packet Generator machine should be equipped with an Intel Stratix 10 MX FPGA and be connected back to back.
+The DUT machine and the Packet Generator machine should be equipped with an Intel Stratix 10 MX FPGA and be connected back to back.
 
-### Dependencies
+### Requirements
 
 Both the DUT and Packet Generator machines should be able to run Ensō. Refer to [Ensō's Setup](https://crossroadsfpga.github.io/enso/getting_started/) for the system requirements and dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
 
 In addition, the client machine should have `python3.9` or later installed as well as `rsync` and `ssh`. These are **not** automatically installed by the experiment script.
 
 If Python3.9 or later is not available in your distribution, you may install the latest python through [homebrew](https://brew.sh/) or [pyenv](https://github.com/pyenv/pyenv).
+
+#### Plots
+
+Plotting the results of the experiments requires some extra dependencies (LaTeX). On Ubuntu, you may install the required dependencies by running:
+
+```bash
+sudo apt install texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra cm-super dvipng
+```
 
 ### SSH Connectivity
 
@@ -72,7 +78,7 @@ The script will also automatically clone the Ensō repository, install some pyth
 
 After running the script you should edit the generated `experiment_config.toml` file to specify the host names of the DUT and Packet Generator machines as well as other details about the environment such as PCIe addresses and FPGA IDs. Refer to the comments on the configuration file itself for more details about each option that you need to configure.
 
-Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. Since running the complete set of automated experiments may take a long time (~20h), we recommend that you run the `experiment.py` script with the `--setup-only` option to skip the experiments and make sure that everything is setup correctly. For example:
+Once you are done setting all the options in the configuration file, you can use the `experiment.py` script to run the experiments. We will show how to run the complete set of experiments in the [next section](#detailed-instructions). For now, you should run the `experiment.py` script with the `--setup-only` option to skip the experiments and make sure that everything is setup correctly. For example:
 
 ```bash
 python3 experiment.py . --setup-only
@@ -87,6 +93,8 @@ To define the helper variables in your shell, run the command bellow in the **cl
 ```bash
 source <(python3 set_constants.py)
 ```
+
+Environment variables are only defined in the current shell session. If you open a new terminal window, remember to run the command above again.
 
 ### Running a simple echo experiment
 
@@ -119,7 +127,7 @@ To setup the DUT machine's Ensō NIC:
 - `--host $DUT_HOSTNAME`: This specifies the host name of the DUT machine as defined in the `~/.ssh/config` file (e.g., `host_a` or `host_b` in the [example above](#ssh-connectivity)).
 - `--fpga $ENSO_DUT_FPGA_ID`: This specifies the FPGA ID to use on the DUT machine.
 
-After the commands finish running, you will be presented with a JTAG console for both FPGAs. You can leave the consoles open as we will use them to check NIC statistics later.
+After the commands finish running, you will be presented with a JTAG console for both FPGAs. You can leave the consoles open as we will use them to check NIC statistics later. You should open a new terminal window to run the next steps.
 
 Before moving on, check if the FPGAs are listed as PCIe devices. You can do so by running `enso/scripts/list_enso_nics.sh` on both machines. If an FPGA is listed as a USB device but not as a PCIe device, you should reboot the machine and run the above command again for the corresponding machine.[^2]
 
@@ -140,7 +148,7 @@ sudo ./build/software/examples/echo 1 2 0
 
 This will run the echo server with one CPU core, two pipes and will not busy loop for each packet. You can later try changing the number of CPU cores, pipes per core, and cycles per packet to see how it affects performance (remember to also change EnsōGen's input pcap accordingly).
 
-After the echo server is running, you can run EnsōGen to send packets. You can specify any pcap file as input to EnsōGen. For convenience, we provide some sample pcaps that you can use in `enso/scripts/sample_pcaps`. These pcaps are composed of packets with the destination IP and port that match the echo server's default bind.
+After the echo server is running, you can run EnsōGen to send packets. You may specify any pcap file as input to EnsōGen. For convenience, we provide some sample pcaps that you can use in `enso/scripts/sample_pcaps`. These pcaps are composed of packets with the destination IP and port that match the echo server's default bind.
 
 Start by sending 1000 packets:
 
@@ -150,12 +158,12 @@ ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
 
 # Run EnsōGen.
 cd $PKTGEN_ENSO_PATH
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --multicore --count 1000
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --count 1000
 ```
 
-Note that `100` is the sending rate in Gbps and `--pcie-addr $PKTGEN_PCIE_ADDR_ENSO` specifies the PCIe address of the Ensō NIC that we will use with EnsōGen. The `--multicore` option tells EnsōGen to use separate cores for sending and receiving packets and the `--count` option specifies the number of packets to send.
+Note that `100` is the sending rate in Gbps and `--pcie-addr $PKTGEN_PCIE_ADDR_ENSO` specifies the PCIe address of the Ensō NIC that we will use with EnsōGen. The `--count` option specifies the number of packets to send.
 
-The pcap file name follows the format `<number of destinations>_<packet size>_<number of sources>_<number of packets>.pcap`. 64B is the minimum packet size and here we use a pcap with two destinations so that we can send packets to both pipes. EnsōGen will send the same pcap file repeatedly until the target number of packets is reached.
+The pcap file name that we provide follows the format `<number of destinations>_<packet size>_<number of sources>_<number of packets>.pcap`. 64B is the minimum packet size and here we use a pcap with two destinations so that we can send packets to both pipes. EnsōGen will send the same pcap file repeatedly until the target number of packets is reached.
 
 After running the command above, you should see the echo server forwarding 1000 packets and EnsōGen receiving them back. You can check the statistics on the JTAG console for both machines to see how the NIC counters have changed. Simply type the following command on each JTAG console to see the statistics:
 
@@ -171,7 +179,7 @@ You can also have EnsōGen send an unlimited number of packets by suppressing th
 ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
 
 cd $PKTGEN_ENSO_PATH
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --multicore
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO  # Note that we do not use --count here.
 ```
 
 If your CPU is powerful enough, you should see that the echo server is sending and receiving packets at full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) while using a single core! (You may run `htop` on the DUT machine to check the CPU utilization.)
@@ -180,94 +188,92 @@ You may now stop EnsōGen by pressing `Ctrl+C`. After EnsōGen stops, you can st
 
 ## Detailed Instructions
 
-We now describe how to reproduce the main claims in the paper.
+We now describe how to reproduce the main claims in the paper. Assuming that you have followed the previous instructions to configure [SSH connectivity](#ssh-connectivity) and to [setup the environment](#setup), you should now be able to run the experiments associated with each claim automatically (using `experiment.py`) and plot the corresponding figures (using `paper_plots.py`).
 
+### Claims
 
+Here is the summary of each claim, their associated figure name in `paper_plots.py`, and the corresponding experiment names in `experiment.py`.
 
- You will be using the `experiment.py` script to automatically run the experiments.
+| Claim | Figure name in `paper_plots.py` | Experiment names in `experiment.py` | Estimated time to run |
+| ----- | ------------------------------- | ----------------------------------- | --------------------- |
+| **#1** Ensō can reach full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) with a single core. | `rate_vs_cores`  | - `"Ensō throughput vs. cores"` | 3 min |
+| **#2** Reactive notifications allow Ensō to reach 100&thinsp;Gbps but increase latency. | `rtt_vs_load_reactive_notif` | - `"Ensō RTT vs. load"`<br/>- `"Ensō (notification per packet) RTT vs. load"` | 7 min |
+| **#3** Ensō's notification prefetching keeps the high-throughput benefits of reactive notifications while reducing the latency impact. | `rtt_vs_load_pref_notif` | - `"Ensō RTT vs. load"`<br/>- `"Ensō (prefetching) RTT vs. load"` | 7 min |
+| **#4** Ensō scales to more than 1000 pipes with 4 cores but throughput drops when using more than 32 pipes with a single core and the most pessimistic workload. | `rate_vs_nb_pipes` | - `"Ensō throughput vs. ensō pipes (1 core)"`<br/>- `"Ensō throughput vs. ensō pipes (2 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (4 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (8 cores)"`| 20 min |
+| **#5** Ensō can achieve 100&thinsp;Gbps throughput regardless of number of cores and packet sizes. | `rate_vs_cores_vs_pkt_sizes` | - `"Ensō throughput vs. packet size"` | 9 min |
+| **#6** Ensō's implementation of [Google's Maglev load balancer](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud) reaches 148.8&thinsp;Mpps with four cores for both the cached and the SYN-Flood workload. | `maglev` | - `"Ensō Maglev throughput (SYN flood)"`<br/>- `"Ensō Maglev throughput (Cached)"` | 7 min |
+| **All claims (avoiding redundant experiments)** | | | 45 min |
 
-Assuming that you have followed the previous instructions to configure [SSH connectivity](#ssh-connectivity) and to [setup the environment](#setup), you should now be able to use the `experiment.py` script to run the experiments automatically.
+### Running the Experiments
 
-The `experiment.py` script will automatically copy the repository to the DUT and Packet Generator machines, run the setup on these machines, and run the experiments. It is also able to automatically restart from where it left off in case it is interrupted.
-
-Since many of the experiments measure zero-loss throughput (RFC 2544 methodology) every data point requires a binary search to find the maximum throughput without loss. This adds a significant amount of time to the experiments.
-
-### Profiling Ensō
-
-<!-- To run the experiments with Ensō, make sure that the testbed is set to [configuration 1](#configurations) (Stratix 10 to Stratix 10) and that the `experiment_config.toml` file reflects your environment.  -->
-
-Then, run the `experiment.py` script without any options. You should specify a path in the client machine to save the results from the experiments. For instance, you may run:
-
-```bash
-python3 experiment.py ~/data
-```
-
-This will run the experiments and save the results in the `~/data` directory.
-
-
-### Running multiple iterations
-
-You may also specify the number of iterations to run each experiment by using the `--iters` option. For example, to run each experiment 10 times, run:
+You may choose to run all the experiments or only a specific subset to satisfy a desired claim. In the table above, we list the set of experiments associated with each claim. For instance, to reproduce claim #2, you may run the following command:
 
 ```bash
-python3 experiment.py <out_data_dir> --iters 10
+./experiment.py ../data -f "Ensō RTT vs. load" -f "Ensō (notification per packet) RTT vs. load"
 ```
+
+If you do not specify any filter with `-f`, `experiment.py` will run all the available experiments.
+
+When you run `experiment.py`, it will automatically copy the repository to the DUT and Packet Generator machines, run the setup on these machines, and then run the experiments. It is also able to automatically restart from where it left off in case it is interrupted. This is also useful for claims that share some of the experiments, as the script will avoid repeating the experiments that have already been run.
+
+The result of the experiments will be saved in the data directory that you specify (`../data` in the example above). You should always use the same data directory to avoid running duplicated experiments.
+
+### Producing plots
+
+Once `experiment.py` finishes running, you can produce the plot associated with a given claim using the `paper_plots.py` script. You can specify which plot to produce using the `--pick` option followed by the figure name. Refer to the claims table for the figure name associated with each claim.
+
+For instance, to produce the plot for claim #2, you may run the following command:
+
+```bash
+./paper_plots.py ../data ../plots --pick rtt_vs_load_reactive_notif
+```
+
+This will save the plot named `rtt_vs_load_reactive_notif.pdf` in the `../plots` directory.
+
+If you run `paper_plots.py` without `--pick`, it will try to produce all the plots with data available in the data directory that you specified.
+
+### Running more samples
+
+All throughput experiments rely on the [RFC 2544](https://tools.ietf.org/html/rfc2544) methodology. They use a binary search to find the maximum throughput that can be sustained without packet loss. This adds substantial time to the experiments, as we automatically try up to $\log_2(1000) \approx 10$ different rates to find the maximum rate that can be sustained without loss (for 100&thinsp;Gbps with 0.1&thinsp;Gbps precision). In the paper, we also repeat each binary search 10 times (i.e., requiring up to 100 sample per configuration in total).
+
+To speed things up, `experiment.py` will run only a single binary search for each configuration by default. This saves time when evaluating the artifact but it might make the results more noisy compared to the 10 searches per configuration that we use in the paper. To run the experiments with more iterations, you may pass `--iters <number of iterations>` to the `experiment.py` script. But be aware that running all experiments using 10 iterations per configuration will take around 8 hours to run.
 
 ### Logs
 
-You may watch the logs while the experiments are running to see what is being executed in either the DUT or Packet Generator machines.
+You may watch the logs while the experiments are running to see what is being executed in either the DUT or Packet Generator machines. Logs are also useful to diagnose any issues that may arise during the experiments.
 
-To watch the logs from the DUT machine, run (from the client machine):
+To watch the DUT machine logs, run (from the client machine):
 
 ```bash
 tail -f dut.log
 ```
 
-To watch the logs from the Packet Generator machine, run (from the client machine):
+To watch the Packet Generator machine logs, run (from the client machine):
 
 ```bash
 tail -f pktgen.log
 ```
 
-## Plots
+## Other experiments
 
-Once you have finished running the desired experiments, you may plot the results using the `paper_plots.py` script.
-### Dependencies
+This repository also contains the necessary code to reproduce the other experiments in the paper's evaluation. This includes the baseline experiments to evaluate the E810 NIC with DPDK as well as the the remaining applications that we ported to run on Ensō.
 
-Besides the dependencies in `requirements.txt`, you also need LaTeX to generate the plots.
+### Evaluating the E810 with DPDK
 
-On Ubuntu, you may install the required dependencies by running:
+You can also use the `experiment.py` script to run experiments with the E810 NIC. However, to do so, you may need to change the testbed configuration so that the Stratix 10 MX FPGA on the Packet Generator machine is connected to the E810 NIC on the DUT machine. The DUT machine must also have DPDK 20.11 installed. Refer to [DPDK's documentation](https://doc.dpdk.org/guides-20.11/linux_gsg/index.html) for instructions on how to install it.
 
-```bash
-sudo apt install texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra cm-super dvipng
-python3 -m pip install -r requirements.txt
-```
-
-### Generating the plots
-
-To generate the plots, run:
+Once you have the testbed configured and DPDK installed, you can run the experiments with the `--dpdk e810` option. As with the Ensō experiments, you should specify a path in the client machine to save the results from the experiments (it may be the same as the one used for the Ensō experiments).
 
 ```bash
-python3 paper_plots.py <data_dir> <plots_dir>
+./experiment.py ../data --dpdk e810
 ```
 
-Where `<data_dir>` is the directory where the results from the experiments are stored and `<plots_dir>` is the directory where the plots will be saved. If the plots directory does not exist, it will be created.
+### Remaining applications
 
-This will produce all plots for which there is data in the data directory. If you want to generate only a specific plot, you may specify the plot name as arguments to the script. For example, to generate only the plot for RTT vs. load with prefetched notifications, run:
+This repository also includes the following applications:
+- [Maglev Load Balancer](maglev)
+- [MICA Key-Value Store](mica2)
+- [Log Monitor with Hyperscan](log_monitor)
+- [Network Telemetry with NitroSketch](nitrosketch)
 
-```bash
-python3 paper_plots.py <data_dir> <plots_dir> --pick rtt_vs_load_pref_notif
-```
-
-## Claims
-
-Here is the summary of each claim, their associated figure in the paper, and the experiment name in `experiment.py`.
-
-| Claim | Figure    | Experiment names in `experiment.py` |
-| ----- | --------- | ---------------------- |
-| **#1** Ensō can reach full 100&thinsp;Gbps line rate (148.8&thinsp;Mpps) with a single core. | Figure 8  | - `"Ensō throughput vs. cores"` |
-| **#2** Reactive notifications allow Ensō to reach 100&thinsp;Gbps but increase latency. | Figure 10 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (desc per pkt) RTT vs. load"` |
-| **#3** Ensō's notification prefetching keeps the high-throughput benefits of reactive notifications while reducing the latency impact. | Figure 11 | - `"Ensō RTT vs. load"`<br/>- `"Ensō (prefetching) RTT vs. load"` |
-| **#4** Ensō scales to more than 1000 pipes with 4 cores but throughput drops with a single core when using more than 32 pipes with the most pessimistic workload. | Figure 12 | - `"Ensō throughput vs. ensō pipes"`<br/>- `"Ensō throughput vs. ensō pipes (2 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (4 cores)"`<br/>- `"Ensō throughput vs. ensō pipes (8 cores)"`|
-| **#5** Ensō can achieve 100&thinsp;Gbps throughput regardless of number of cores and packet sizes. | Figure 13 | - `"Ensō throughput vs. packet size"` |
-| **#6** Our implementation of [Google's Maglev load balancer](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud) reaches 148.8&thinsp;Mpps with two cores for the cached and the SYN-Flood workload. | Figure 14 | - `"Ensō Maglev throughput (SYN flood)"`<br/>- `"Ensō Maglev throughput (Cached)"` |
+All applications work with both Ensō and DPDK. You can refer to the README files in each application's directory for instructions on how to run them.

@@ -277,6 +277,10 @@ class DatagramClient {
 
   // The root per-thread states.
   struct ThreadState {
+    #ifdef USE_ENSO
+    std::unique_ptr<enso::Device> device;
+    #endif // USE_ENSO
+
     // The entire request descriptor information.
     std::array<RequestDescriptorItem, StaticConfig::kMaxOutstandingRequestCount>
         rd_items;
@@ -361,10 +365,12 @@ class DatagramClient {
 
   #ifdef USE_ENSO
   void probe_send(RXTXState& rx_tx_state, ServerEndpointInfo& sei);
-  bool probe_receive(RXTXState& rx_tx_state, ServerEndpointInfo& sei);
+  bool probe_receive(RXTXState& rx_tx_state, ServerEndpointInfo& sei,
+                     volatile bool& quit);
   #else
   void probe_send(EndpointId eid, ServerEndpointInfo& sei);
-  bool probe_receive(EndpointId eid, ServerEndpointInfo& sei);
+  bool probe_receive(EndpointId eid, ServerEndpointInfo& sei,
+                     volatile bool& quit);
   #endif // USE_ENSO
 
   void update_remote_eid();

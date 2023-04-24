@@ -261,7 +261,7 @@ void DatagramClient<StaticConfig>::probe_reachability(volatile bool& quit) {
     assert(rx_pipe != nullptr); // Sanity check
     thread_state.rx_tx_states[idx].rx_pipe = rx_pipe;
     rx_pipe->set_context(&(thread_state.rx_tx_states[idx]));
-    rx_pipe->Bind(ei.udp_port, 0, ei.ipv4_addr, 0, SOCK_DGRAM);
+    rx_pipe->Bind(ei.udp_port, 0, ei.ipv4_addr, 0, IPPROTO_UDP);
 
     // Configure TX
     auto tx_pipe = device->AllocateTxPipe();
@@ -276,6 +276,7 @@ void DatagramClient<StaticConfig>::probe_reachability(volatile bool& quit) {
     thread_state.rx_tx_states[idx].pending_tx.start_tx_buffer = buffer;
     thread_state.rx_tx_states[idx].pending_tx.current_tx_buffer = buffer;
   }
+  thread_state.device = std::move(device);
   #endif // USE_ENSO
 
   printf("%" PRIu16 " local endpoints for lcore %zu\n",
@@ -338,10 +339,10 @@ void DatagramClient<StaticConfig>::probe_reachability(volatile bool& quit) {
 
           auto& rx_tx_state = thread_state.rx_tx_states[eindex];
           #ifdef USE_ENSO
-          if (probe_receive(rx_tx_state, sei))
+          if (probe_receive(rx_tx_state, sei, quit))
             valid_local_eindices.push_back(eindex);
           #else
-          if (probe_receive(rx_tx_state.eid, sei))
+          if (probe_receive(rx_tx_state.eid, sei, quit))
             valid_local_eindices.push_back(eindex);
           #endif // USE_ENSO
         }
@@ -521,14 +522,15 @@ void DatagramClient<StaticConfig>::probe_send(EndpointId eid,
 #ifdef USE_ENSO
 template <class StaticConfig>
 bool DatagramClient<StaticConfig>::probe_receive(RXTXState& rx_tx_state,
-                                                 ServerEndpointInfo& sei) {
+                                                 ServerEndpointInfo& sei,
+                                                 volatile bool& quit) {
   bool connected = false;
 
   // The same opaque from above.
   uint32_t opaque =
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
-  while (true) {
+  while (!quit) {
     auto batch = rx_tx_state.rx_pipe->RecvPkts(StaticConfig::kRXBurst);
     for (auto pkt : batch) {
       RequestBatchReader<PacketBuffer> r(pkt);
@@ -548,14 +550,15 @@ bool DatagramClient<StaticConfig>::probe_receive(RXTXState& rx_tx_state,
 #else
 template <class StaticConfig>
 bool DatagramClient<StaticConfig>::probe_receive(EndpointId eid,
-                                                 ServerEndpointInfo& sei) {
+                                                 ServerEndpointInfo& sei,
+                                                 volatile bool& quit) {
   bool connected = false;
 
   // The same opaque from above.
   uint32_t opaque =
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
-  while (true) {
+  while (!quit) {
     std::array<PacketBuffer*, StaticConfig::kRXBurst> bufs;
     uint16_t count =
         network_->receive(eid, bufs.data(), StaticConfig::kRXBurst);
@@ -1094,6 +1097,7 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   prb.b.finalize();
 
   // Advance the current TX buffer pointer
+  rx_tx_state.pending_tx.count++;
   rx_tx_state.pending_tx.current_tx_buffer = (
     enso::get_next_pkt(rx_tx_state.pending_tx.current_tx_buffer));
 

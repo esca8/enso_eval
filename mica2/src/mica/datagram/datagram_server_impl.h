@@ -214,7 +214,7 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
 
     rx_pipe->set_context(&(rx_tx_states[i]));
     const auto& ei = network_->get_endpoint_info(my_eids[i]);
-    rx_pipe->Bind(ei.udp_port, 0, network_->get_ip_addr(), 0, SOCK_DGRAM);
+    rx_pipe->Bind(ei.udp_port, 0, network_->get_ip_addr(), 0, IPPROTO_UDP);
 
     auto tx_pipe = device->AllocateTxPipe();
     assert(tx_pipe != nullptr); // Sanity check
@@ -248,8 +248,9 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
                         rx_tx_state->pending_tx.start_tx_buffer);
     if (tx_size > 0) {
       rx_tx_state->tx_pipe->SendAndFree(tx_size);
-      printf("lcore %2zu: sent %" PRIu16 " packets\n",
-             lcore_id, rx_tx_state->pending_tx.count);
+      if (StaticConfig::kVerbose)
+        printf("lcore %2zu: sent %" PRIu16 " packets\n",
+               lcore_id, rx_tx_state->pending_tx.count);
     }
     rx_tx_state->pending_tx.count = 0;
 

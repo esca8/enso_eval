@@ -20,11 +20,14 @@ if __name__ == "__main__":
 
   out += "\n"
   out += "  \"network\": {\n"
+  out += "    \"numa_id\": 0,\n"
+  out += "    \"ipv4_addr\": \"10.50.0.1\",\n"
+  out += "    \"mac_addr\": \"12:34:56:78:9A:BC\",\n"
   out += "    \"lcores\": {},\n".format(core_list)
 
   out += "\n"
   out += "    \"ports\": [\n"
-  out += "      {\"port_id\": " + p + ", \"ipv4_addr\": \"10.0.1.1\"}\n"
+  out += "      {\"port_id\": " + p + ", \"ipv4_addr\": \"10.50.0.1\"}\n"
   out += "    ],\n"
 
   out += "\n"

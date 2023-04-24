@@ -3,7 +3,7 @@
 A fast in-memory key-value store adapted from [efficient/mica2](https://github.com/efficient/mica2). Ported to be compatible with an uplifted DPDK version (20.11 LTS), as well as the high-performance [Ensō](https://github.com/crossroadsfpga/enso) streaming interface.
 
 ## Building
-1. Install dependencies. This port known to work with `Ubuntu 16.04+`, `g++ 9.0+`, `Python 3.6+`, `CMake v3.5+`, `DPDK 20.11.7`, `etcd v2.3.3+`, and `Ensō 0.3.1`. Other versions of these packages are untested, but may still work.
+1. Install dependencies. This port is known to work with `Ubuntu 16.04+`, `g++ 9.0+`, `Python 3.6+`, `CMake v3.5+`, `DPDK 20.11.7`, `etcd v2.3.3+`, and `Ensō 0.3.1`. Other versions of these packages are untested, but may still work.
 
 2. To build the networked client and server applications, in the root `mica2` directory, run:
    ```bash
@@ -38,23 +38,23 @@ Assuming that you are ssh'ing from a local machine into a remote DUT-style setup
 
 2. *Start etcd instances on both the server and client machines*. On the **server** machine, start an etcd cluster which the client can connect to. This can be achieved via a command that looks like this:
    ```bash
-   sudo killall etcd; rm -r server.etcd; etcd --name server \
-       --initial-advertise-peer-urls http://${SERVER_IP}:2380 \
-       --listen-peer-urls http://${SERVER_IP}:2380 \
-       --listen-client-urls http://${SERVER_IP}:2379,http://127.0.0.1:2379 \
-       --advertise-client-urls http://${SERVER_IP}:2379 --initial-cluster-token cluster-1 \
-       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380 \
+   sudo killall etcd; rm -r server.etcd; etcd --name server                                 \
+       --initial-advertise-peer-urls http://${SERVER_IP}:2380                               \
+       --listen-peer-urls http://${SERVER_IP}:2380                                          \
+       --listen-client-urls http://${SERVER_IP}:2379,http://127.0.0.1:2379                  \
+       --advertise-client-urls http://${SERVER_IP}:2379 --initial-cluster-token cluster-1   \
+       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380    \
        --initial-cluster-state new
    ```
 
    Similarly, on the **client** machine, start an etcd instance to connect to the server:
    ```bash
-   sudo killall etcd; rm -r client.etcd; etcd --name client \
-       --initial-advertise-peer-urls http://${CLIENT_IP}:2380 \
-       --listen-peer-urls http://${CLIENT_IP}:2380 \
-       --listen-client-urls http://${CLIENT_IP}:2379,http://127.0.0.1:2379 \
-       --advertise-client-urls http://${CLIENT_IP}:2379  --initial-cluster-token cluster-1 \
-       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380 \
+   sudo killall etcd; rm -r client.etcd; etcd --name client                                 \
+       --initial-advertise-peer-urls http://${CLIENT_IP}:2380                               \
+       --listen-peer-urls http://${CLIENT_IP}:2380                                          \
+       --listen-client-urls http://${CLIENT_IP}:2379,http://127.0.0.1:2379                  \
+       --advertise-client-urls http://${CLIENT_IP}:2379  --initial-cluster-token cluster-1  \
+       --initial-cluster client=http://${CLIENT_IP}:2380,server=http://${SERVER_IP}:2380    \
        --initial-cluster-state new
    ```
    where `${SERVER_IP}` and `${CLIENT_IP}` should be replaced by the appropriate server and client IP addresses, respectively. If successful, both instances should produce output that looks like this:
@@ -69,14 +69,16 @@ Assuming that you are ssh'ing from a local machine into a remote DUT-style setup
 
 ### Running the MICA Client and Server
 
-4. On the **server** machine, from the `mica2/build` directory, do: `sudo ./server_enso` to run the Ensō-based server, or `sudo ./server_dpdk` to run the DPDK-based MICA server.
+4. On the **server** machine, from the `mica2/build` directory, do: `sudo ./server_enso` to run the Ensō-based MICA server, or `sudo ./server_dpdk` to run the DPDK-based MICA server.
 
 5. Similarly, on the **client** machine, from the `mica2/build` directory, do: `sudo ./client_enso ${CLIENT_NUM_CORES} 0` to run the Ensō-based MICA client, or `sudo ./client_dpdk ${CLIENT_NUM_CORES} 0` to run the DPDK-based MICA client.
 
-    **Important**: If you are using the DPDK versions of either binary, you will need to supply standard DPDK EAL arguments as well. The command for the DPDK-based executable will look something like this:
-    ```bash
-    sudo ./bin/server_dpdk -l 0-${CLIENT_NUM_CORES-1} -m 4 -- ${CLIENT_NUM_CORES} 0
-    ```
+**Important**: If you are using the DPDK versions of either binary, you will need to supply standard DPDK EAL arguments as well. The command for the DPDK-based executable will look something like this:
+```bash
+sudo ./bin/server_dpdk -l 0-${CLIENT_NUM_CORES-1} -m 4 -- ${CLIENT_NUM_CORES} 0
+```
+
+You may stop the server or client applications at any time by pressing `Ctrl+C`.
 
 ## License
 

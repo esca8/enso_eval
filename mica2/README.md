@@ -11,7 +11,7 @@ A fast in-memory key-value store adapted from [efficient/mica2](https://github.c
    cmake ..
    make -j
    ```
-    If compilation was successful, you should see four executables in the `build` directory: `server_enso`, `server_dpdk`, `client_enso`, and `client_dpdk`.
+    If the compilation was successful, you should see four executables in the `build` directory: `server_enso`, `server_dpdk`, `client_enso`, and `client_dpdk`.
 
 ## Running
 
@@ -34,9 +34,9 @@ Assuming that you are ssh'ing from a local machine into a remote DUT-style setup
    python3 config_client.py 2 1 # Args: CLIENT_NUM_CORES, CLIENT_ENDPOINTS_PER_CORE
    cd ..
    ```
-   The arguments to `config_server.py` follow the same format as described above. We recommend setting `CLIENT_NUM_CORES` to `2 * SERVER_NUM_CORES` to ensure that the client (traffic generator) is not the bottleneck. As before, `CLIENT_ENDPOINTS_PER_CORE` can be fixed to 1. The above snippet of code creates a file called `netbench.json` in the `mica2/build` directory representing the MICA client configuration. 
+   The arguments to `config_server.py` follow the same format as described above. We recommend setting `CLIENT_NUM_CORES` to `2 * SERVER_NUM_CORES` to ensure that the client (traffic generator) is not the bottleneck. As before, `CLIENT_ENDPOINTS_PER_CORE` can be fixed to 1. The above snippet of code creates a file called `netbench.json` in the `mica2/build` directory representing the MICA client configuration.
 
-2. *Start etcd instances on both the server and client machines*. On the **server** machine, start an etcd cluster which the client can connect to. The can be achieved via a command that looks like this:
+2. *Start etcd instances on both the server and client machines*. On the **server** machine, start an etcd cluster which the client can connect to. This can be achieved via a command that looks like this:
    ```bash
    sudo killall etcd; rm -r server.etcd; etcd --name server \
        --initial-advertise-peer-urls http://${SERVER_IP}:2380 \

@@ -77,78 +77,82 @@ int main(int argc, char** argv) {
 
   signal(SIGINT, int_handler);
 
-  std::thread socket_thread = std::thread([&recv_bytes, nb_queues,
-                                           &nb_batches, &nb_pkts] {
+  std::thread socket_thread =
+      std::thread([&recv_bytes, nb_queues, &nb_batches, &nb_pkts] {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
+        auto device = enso::Device::Create(nb_queues);
+        for (int idx = 0; idx < nb_queues; idx++) {
+          device->AllocateRxTxPipe();
+        }
 
-    auto device = enso::Device::Create(nb_queues);
-    for (int idx = 0; idx < nb_queues; idx++) { device->AllocateRxTxPipe(); }
-
-    // NitroSketch: DS init
-    uint64_t pkt_count = 0;
+        // NitroSketch: DS init
+        uint64_t pkt_count = 0;
 #ifdef NITRO_CMS
-    CountMinSketch cm;
+        CountMinSketch cm;
 #endif
 
 #ifdef NITRO_CS
-    CountSketch cs;
+        CountSketch cs;
 #endif
 
     // NitroSketch: hook init
 #ifdef NITRO_CMS
-    cm_init(&cm, CM_COL_NO, 0.01);
+        cm_init(&cm, CM_COL_NO, 0.01);
 #endif
 #ifdef NITRO_CS
-    cs_init(&cs, CS_COL_NO, 0.01);
+        cs_init(&cs, CS_COL_NO, 0.01);
 #endif
 
-    while (likely(keep_running)) {
-      enso::RxTxPipe* rx_tx_pipe = device->NextRxTxPipeToRecv();
-      if (rx_tx_pipe == nullptr) { continue; }
+        setup_done = 1;
 
-      auto batch = rx_tx_pipe->PeekPkts();
-      for (auto pkt : batch) {
-        pkt_count++;
-
-        struct rte_ether_hdr* eth_hdr = ((struct rte_ether_hdr*) pkt);
-
-        if (likely(eth_hdr->ether_type ==
-                   rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
-
-          while (pkt_count >= cm.nextUpdate) {
-            struct rte_ipv4_hdr* ip_hdr =
-                ((struct rte_ipv4_hdr*)(eth_hdr + 1));
-
-            uint64_t flow_key =
-                (ip_hdr->src_addr | (((uint64_t)ip_hdr->dst_addr) << 32));
-
-            #ifdef NITRO_CMS
-            cm_processing(&cm, flow_key);
-            #endif
-
-            #ifdef NITRO_CS
-            cs_processing(&cs, flow_key);
-            #endif
+        while (likely(keep_running)) {
+          enso::RxTxPipe* rx_tx_pipe = device->NextRxTxPipeToRecv();
+          if (rx_tx_pipe == nullptr) {
+            continue;
           }
+
+          auto batch = rx_tx_pipe->PeekPkts();
+          for (auto pkt : batch) {
+            pkt_count++;
+
+            struct rte_ether_hdr* eth_hdr = ((struct rte_ether_hdr*)pkt);
+
+            if (likely(eth_hdr->ether_type ==
+                       rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
+              while (pkt_count >= cm.nextUpdate) {
+                struct rte_ipv4_hdr* ip_hdr =
+                    ((struct rte_ipv4_hdr*)(eth_hdr + 1));
+
+                uint64_t flow_key =
+                    (ip_hdr->src_addr | (((uint64_t)ip_hdr->dst_addr) << 32));
+
+#ifdef NITRO_CMS
+                cm_processing(&cm, flow_key);
+#endif
+
+#ifdef NITRO_CS
+                cs_processing(&cs, flow_key);
+#endif
+              }
+            }
+            // Swap MAC
+            auto temp_mac_addr = eth_hdr->s_addr;
+            eth_hdr->s_addr = eth_hdr->d_addr;
+            eth_hdr->d_addr = temp_mac_addr;
+
+            ++nb_pkts;
+          }
+          uint32_t batch_length = batch.processed_bytes();
+          rx_tx_pipe->ConfirmBytes(batch_length);
+
+          ++nb_batches;
+          recv_bytes += batch_length;
+          rx_tx_pipe->SendAndFree(batch_length);
         }
-        // Swap MAC
-        auto temp_mac_addr = eth_hdr->s_addr;
-        eth_hdr->s_addr = eth_hdr->d_addr;
-        eth_hdr->d_addr = temp_mac_addr;
-
-        ++nb_pkts;
-      }
-      uint32_t batch_length = batch.processed_bytes();
-      rx_tx_pipe->ConfirmBytes(batch_length);
-
-      ++nb_batches;
-      recv_bytes += batch_length;
-      rx_tx_pipe->SendAndFree(batch_length);
-    }
-    print_sketch(&cm, "output_enso_nitrosketch.txt");
-  });
+        print_sketch(&cm, "output_enso_nitrosketch.txt");
+      });
 
   cpu_set_t cpuset;
   CPU_ZERO(&cpuset);
@@ -167,14 +171,16 @@ int main(int argc, char** argv) {
   while (keep_running) {
     uint64_t recv_bytes_before = recv_bytes;
     uint64_t nb_batches_before = nb_batches;
+    uint64_t nb_pkts_before = nb_pkts;
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
+    uint64_t delta_pkts = nb_pkts - nb_pkts_before;
     uint64_t delta_bytes = recv_bytes - recv_bytes_before;
     uint64_t delta_batches = nb_batches - nb_batches_before;
-    std::cout << std::dec << delta_bytes * 8. / 1e6 << " Mbps  " << recv_bytes
-              << " bytes  " << nb_batches << " batches  " << nb_pkts
-              << " packets";
+    std::cout << std::dec << (delta_bytes + delta_pkts * 20) * 8. / 1e6
+              << " Mbps  " << recv_bytes << " bytes  " << nb_batches
+              << " batches  " << nb_pkts << " packets";
 
     if (delta_batches > 0) {
       std::cout << "  " << delta_bytes / delta_batches << " bytes/batch";

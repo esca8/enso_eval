@@ -1,6 +1,9 @@
 # Log Monitor
 
-## Install Hyperscan
+Here are the steps required to setup, compile, and run the log monitor.
+
+## Setup
+### Install Dependencies (Hyperscan)
 
 Start by installing the hyperscan dependencies.
 
@@ -28,7 +31,7 @@ And install it.
 sudo ninja install
 ```
 
-## Extract regex from fail2ban
+### Extract regex from fail2ban
 
 Start by cloning the fail2ban repository to a suitable location:
 
@@ -42,7 +45,7 @@ To extract regex:
 log_monitor/tools/extract_fail2ban_regex.py <fail2ban path>/config/filter.d log_monitor/tools/log_regex.txt
 ```
 
-# Debian package statistics
+### Debian package statistics
 
 https://popcon.debian.org/source/by_inst
 
@@ -91,4 +94,35 @@ mysql
 sieve
 postfix
 dovecot
+```
+
+## Compile
+
+You can compile both the DPDK and Ensō versions using CMake.
+
+```bash
+mkdir build
+cd build
+cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
+make
+```
+
+## Run
+
+After compiling, you should have both the Ensō and DPDK versions of the log monitor. For each run, you need to specify a regular expression file to use. We include regular expression files for different services extracted from fail2ban. You can find them in the [`log_regex`](log_regex) directory.
+
+### Ensō
+
+To run the Ensō version of the log monitor you must specify the number of cores, the number of streams per core, and the regular expression file to use:
+
+```bash
+sudo ./bin/enso_log_monitor <number of cores> <number of streams> <regex_file>
+```
+
+### DPDK
+
+Running the DPDK version also requires that you specify some DPDK-specific options. For example:
+
+```bash
+sudo ./bin/dpdk_log_monitor -l 0-<nb_cores-1> -m 4 -a <NIC pcie address> -- <regex_file> --q-per-core <queues_per_core> --nb-streams <nb_streams>
 ```

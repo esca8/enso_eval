@@ -3,7 +3,7 @@
 A fast in-memory key-value store adapted from [efficient/mica2](https://github.com/efficient/mica2). Ported to be compatible with an uplifted DPDK version (20.11 LTS), as well as the high-performance [Ensō](https://github.com/crossroadsfpga/enso) streaming interface.
 
 ## Building
-1. Install dependencies. This port is known to work with `Ubuntu 16.04+`, `g++ 9.0+`, `Python 3.6+`, `CMake v3.5+`, `DPDK 20.11.7`, `etcd v2.3.3+`, and `Ensō 0.3.1`. Other versions of these packages are untested, but may still work.
+1. Install dependencies. This port is known to work with `Ubuntu 16.04+`, `g++ 9.0+`, `Python 3.6+`, `CMake v3.5+`, `DPDK 20.11.7`, `etcd v2.3.3+`, and `Ensō 0.3`. Other versions of these packages are untested, but may still work.
 
 2. To build the networked client and server applications, in the root `mica2` directory, run:
    ```bash

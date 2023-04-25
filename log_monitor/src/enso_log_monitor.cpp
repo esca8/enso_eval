@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, Carnegie Mellon University
+ * Copyright (c) 2023, Carnegie Mellon University
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted (subject to the limitations in the disclaimer
@@ -30,187 +30,133 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <arpa/inet.h>
 #include <enso/consts.h>
 #include <enso/helpers.h>
-#include <enso/socket.h>
-#include <pthread.h>
+#include <enso/pipe.h>
 #include <rte_errno.h>
-#include <rte_ip.h>
-#include <sched.h>
-#include <x86intrin.h>
 
-#include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <cstdlib>
-#include <cstring>
+#include <cstdint>
 #include <iostream>
-#include <string>
+#include <memory>
 #include <thread>
-#include <vector>
 
 #include "log_monitor.hpp"
 
-typedef struct {
-  int socket_fd;
-  size_t length;
-} tx_pending_request_t;
+static volatile bool keep_running = true;
+static volatile bool setup_done = false;
 
-#define BUF_LEN 10000000
+const uint32_t kMaxBatchSize = enso::kBufPageSize;
+const uint32_t kBaseIpAddress = ntohl(inet_addr("192.168.0.0"));
+const uint32_t kDstPort = 80;
+const uint32_t kProtocol = 0x11;
 
-static volatile int keep_running = 1;
-static volatile int setup_done = 0;
+void int_handler([[maybe_unused]] int signal) { keep_running = false; }
 
-void int_handler(int signal __attribute__((unused))) { keep_running = 0; }
+void run_echo_event(uint32_t nb_streams, uint32_t core_id,
+                    const std::string& regex_filename, enso::stats_t* stats) {
+  std::this_thread::sleep_for(std::chrono::seconds(1));
 
-int main(int argc, char** argv) {
-  int result;
-  uint64_t recv_bytes = 0;
-  uint64_t nb_batches = 0;
-  uint64_t nb_pkts = 0;
+  std::cout << "Running on core " << sched_getcpu() << std::endl;
 
-  int ret = rte_eal_init(argc, argv);
-  if (ret < 0) {
-    rte_exit(EXIT_FAILURE, "Error with EAL initialization\n");
+  using enso::Device;
+  using enso::RxPipe;
+
+  std::unique_ptr<Device> dev = Device::Create(nb_streams, core_id);
+  std::vector<RxPipe*> pipes;
+
+  if (!dev) {
+    std::cerr << "Problem creating device" << std::endl;
+    exit(2);
   }
 
-  argc -= ret;
-  argv += ret;
+  for (uint64_t stream_id = 0; stream_id < nb_streams; ++stream_id) {
+    RxPipe* pipe = dev->AllocateRxPipe();
+    if (!pipe) {
+      std::cerr << "Problem creating RX pipe" << std::endl;
+      exit(3);
+    }
+    uint32_t dst_ip = kBaseIpAddress + core_id * nb_streams + stream_id;
+    pipe->Bind(kDstPort, 0, dst_ip, 0, kProtocol);
+    pipe->set_context((void*)stream_id);
 
-  if (argc != 5) {
+    pipes.push_back(pipe);
+  }
+
+  LogMonitor log_monitor(regex_filename, nb_streams);
+  int ret = log_monitor.setup();
+  if (ret) {
+    std::cerr << "Issue setting up log monitor: \"" << rte_strerror(ret) << "\""
+              << std::endl;
+    exit(4);
+  }
+
+  setup_done = true;
+
+  uint64_t nb_matches = 0;
+
+  while (keep_running) {
+    RxPipe* pipe = dev->NextRxPipeToRecv();
+
+    if (unlikely(pipe == nullptr)) {
+      continue;
+    }
+
+    uint32_t stream_id = (uint64_t)pipe->context();
+    uint8_t* buf;
+    uint32_t recv_len = pipe->Recv(&buf, kMaxBatchSize);
+
+    nb_matches += log_monitor.lookup(buf, recv_len, stream_id);
+
+    pipe->Free(recv_len);
+
+    stats->recv_bytes += recv_len;
+    ++(stats->nb_batches);
+  }
+
+  std::cout << "Total matches: " << nb_matches << std::endl;
+}
+
+int main(int argc, const char* argv[]) {
+  if (argc != 4) {
     std::cerr << "Usage: " << argv[0]
-              << " core nb_queues regex_filename nb_streams" << std::endl;
+              << " NB_CORES NB_STREAMS REGEX_FILENAME NB_STREAMS" << std::endl
+              << std::endl;
+    std::cerr << "NB_CORES: Number of cores to use." << std::endl;
+    std::cerr << "NB_STREAMS: Number of streams to monitor per core."
+              << std::endl;
+    std::cerr << "REGEX_FILENAME: File with regular expressions." << std::endl;
     return 1;
   }
 
-  int core_id = atoi(argv[1]);
-  int nb_queues = atoi(argv[2]);
+  uint32_t nb_cores = atoi(argv[1]);
+  uint32_t nb_streams = atoi(argv[2]);
   std::string regex_filename = argv[3];
-  uint32_t nb_streams = atoi(argv[4]);
-
-  uint32_t addr_offset = core_id * nb_queues;
 
   signal(SIGINT, int_handler);
 
-  std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
-                                           &nb_batches, &nb_pkts, &nb_streams,
-                                           &regex_filename] {
-    tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
+  std::vector<std::thread> threads;
+  std::vector<enso::stats_t> thread_stats(nb_cores);
 
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
-
-    for (int i = 0; i < nb_queues; ++i) {
-      // TODO(sadok) can we make this a valid file descriptor?
-      std::cout << "Creating queue " << i << std::endl;
-      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
-
-      if (socket_fd == -1) {
-        std::cerr << "Problem creating socket (" << errno
-                  << "): " << strerror(errno) << std::endl;
-        exit(2);
-      }
-
-      struct sockaddr_in addr;
-      memset(&addr, 0, sizeof(addr));
-
-      uint32_t ip_address = ntohl(inet_addr("192.168.0.0"));
-      ip_address += addr_offset + i;
-
-      addr.sin_family = AF_INET;
-      addr.sin_addr.s_addr = htonl(ip_address);
-      addr.sin_port = htons(80);
-
-      if (enso::bind(socket_fd, (struct sockaddr*)&addr, sizeof(addr))) {
-        std::cerr << "Problem binding socket (" << errno
-                  << "): " << strerror(errno) << std::endl;
-        exit(3);
-      }
-
-      std::cout << "Done creating queue " << i << std::endl;
+  for (uint32_t core_id = 0; core_id < nb_cores; ++core_id) {
+    threads.emplace_back(run_echo_event, nb_streams, core_id, regex_filename,
+                         &(thread_stats[core_id]));
+    if (enso::set_core_id(threads.back(), core_id)) {
+      std::cerr << "Error setting CPU affinity" << std::endl;
+      return 6;
     }
-
-    LogMonitor log_monitor(regex_filename, nb_streams);
-    int ret = log_monitor.setup();
-    if (ret) {
-      std::cerr << "Issue setting up log monitor: \"" << rte_strerror(ret)
-                << "\"" << std::endl;
-      exit(3);
-    }
-
-    setup_done = 1;
-
-    unsigned char* buf;
-    uint64_t nb_matches = 0;
-
-    while (keep_running) {
-      int socket_fd;
-      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
-
-      if (unlikely(recv_len < 0)) {
-        std::cerr << "Error receiving" << std::endl;
-        exit(4);
-      }
-
-      if (likely(recv_len > 0)) {
-        nb_matches += log_monitor.lookup(buf, recv_len, socket_fd);
-
-        ++nb_batches;
-        recv_bytes += recv_len;
-
-        enso::free_enso_pipe(socket_fd, recv_len);
-      }
-    }
-
-    std::cout << "Total matches: " << nb_matches << std::endl;
-
-    // TODO(sadok): it is also common to use the close() syscall to close a
-    // UDP socket.
-    for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-      enso::print_sock_stats(socket_fd);
-      enso::shutdown(socket_fd, SHUT_RDWR);
-    }
-
-    delete[] tx_pending_requests;
-  });
-
-  cpu_set_t cpuset;
-  CPU_ZERO(&cpuset);
-  CPU_SET(core_id, &cpuset);
-  result = pthread_setaffinity_np(socket_thread.native_handle(), sizeof(cpuset),
-                                  &cpuset);
-  if (result < 0) {
-    std::cerr << "Error setting CPU affinity" << std::endl;
-    return 6;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 
-  while (!setup_done) continue;
+  while (!setup_done) continue;  // Wait for setup to be done.
 
-  std::cout << "Starting..." << std::endl;
+  show_stats(thread_stats, &keep_running);
 
-  while (keep_running) {
-    uint64_t recv_bytes_before = recv_bytes;
-    uint64_t nb_batches_before = nb_batches;
-
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    uint64_t delta_bytes = recv_bytes - recv_bytes_before;
-    uint64_t delta_batches = nb_batches - nb_batches_before;
-    std::cout << std::dec << delta_bytes * 8. / 1e6 << " Mbps  " << recv_bytes
-              << " bytes  " << nb_batches << " batches  " << nb_pkts
-              << " packets";
-
-    if (delta_batches > 0) {
-      std::cout << "  " << delta_bytes / delta_batches << " bytes/batch";
-    }
-    std::cout << std::endl;
+  for (auto& thread : threads) {
+    thread.join();
   }
-
-  std::cout << "Waiting for threads" << std::endl;
-
-  socket_thread.join();
 
   return 0;
 }

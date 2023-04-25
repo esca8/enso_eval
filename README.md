@@ -107,7 +107,8 @@ Start by using the newly-installed `enso` command to load the bitstream and conf
 
 ```bash
 # Bringup NIC on Packet Generator machine
-enso $PKTGEN_ENSO_PATH --host $PKTGEN_HOSTNAME --fpga $PKTGEN_ENSO_FPGA_ID --fallback-queues 4 --enable-rr
+enso $PKTGEN_ENSO_PATH --host $PKTGEN_HOSTNAME \
+  --fpga $PKTGEN_ENSO_FPGA_ID --fallback-queues 4 --enable-rr
 
 # Bringup NIC on DUT machine
 enso $DUT_ENSO_PATH --host $DUT_HOSTNAME --fpga $ENSO_DUT_FPGA_ID
@@ -141,7 +142,8 @@ Before moving on, check if the FPGAs are listed as PCIe devices. You can do so b
 Now that both FPGAs are loaded and configured, you should run the echo server. To do so, run the following commands:
 
 ```bash
-# Ensure that you are at the enso_eval repo and that you have defined the helper environment variables.
+# Ensure that you are at the enso_eval repo and that
+# you have defined the helper environment variables.
 cd <enso_eval repo>
 source <(python3 set_constants.py)
 
@@ -170,7 +172,8 @@ ssh -t $PKTGEN_HOSTNAME "$(python3 set_constants.py); exec \$SHELL -l"
 
 # Run EnsōGen.
 cd $PKTGEN_ENSO_PATH
-sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --count 1000
+sudo ./scripts/ensogen.sh ./scripts/sample_pcaps/2_64_1_2.pcap 100 \
+  --pcie-addr $PKTGEN_PCIE_ADDR_ENSO --count 1000
 ```
 
 Note that `100` is the sending rate in Gbps and `--pcie-addr $PKTGEN_PCIE_ADDR_ENSO` specifies the PCIe address of the Ensō NIC that we will use with EnsōGen. The `--count` option specifies the number of packets to send.

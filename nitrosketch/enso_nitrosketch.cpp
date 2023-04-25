@@ -32,7 +32,7 @@
 
 #include <enso/consts.h>
 #include <enso/helpers.h>
-#include <enso/socket.h>
+#include <enso/pipe.h>
 #include <pthread.h>
 #include <rte_errno.h>
 #include <rte_ether.h>
@@ -56,15 +56,6 @@
 #include "nitrosketch.h"
 #include "xxhash.h"
 
-#define SEND_BACK
-
-typedef struct {
-  int socket_fd;
-  size_t length;
-} tx_pending_request_t;
-
-#define BUF_LEN 10000000
-
 static volatile int keep_running = 1;
 static volatile int setup_done = 0;
 
@@ -84,34 +75,16 @@ int main(int argc, char** argv) {
   int core_id = atoi(argv[1]);
   int nb_queues = atoi(argv[2]);
 
-  uint32_t addr_offset = core_id * nb_queues;
-
   signal(SIGINT, int_handler);
 
-  std::thread socket_thread = std::thread([&recv_bytes, addr_offset, nb_queues,
+  std::thread socket_thread = std::thread([&recv_bytes, nb_queues,
                                            &nb_batches, &nb_pkts] {
-    uint32_t tx_pr_head = 0;
-    uint32_t tx_pr_tail = 0;
-    tx_pending_request_t* tx_pending_requests =
-        new tx_pending_request_t[enso::kMaxPendingTxRequests + 1];
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
-
     std::cout << "Running socket on CPU " << sched_getcpu() << std::endl;
 
-    for (int i = 0; i < nb_queues; ++i) {
-      // TODO(sadok) can we make this a valid file descriptor?
-      std::cout << "Creating queue " << i << std::endl;
-      int socket_fd = enso::socket(AF_INET, SOCK_DGRAM, nb_queues);
-
-      if (socket_fd == -1) {
-        std::cerr << "Problem creating socket (" << errno
-                  << "): " << strerror(errno) << std::endl;
-        exit(2);
-      }
-
-      std::cout << "Done creating queue " << i << std::endl;
-    }
+    auto device = enso::Device::Create(nb_queues);
+    for (int idx = 0; idx < nb_queues; idx++) { device->AllocateRxTxPipe(); }
 
     // NitroSketch: DS init
     uint64_t pkt_count = 0;
@@ -131,97 +104,50 @@ int main(int argc, char** argv) {
     cs_init(&cs, CS_COL_NO, 0.01);
 #endif
 
-    setup_done = 1;
-
-    unsigned char* buf;
-
     while (likely(keep_running)) {
-      int socket_fd;
-      int recv_len = enso::recv_select(0, &socket_fd, (void**)&buf, BUF_LEN, 0);
+      enso::RxTxPipe* rx_tx_pipe = device->NextRxTxPipeToRecv();
+      if (rx_tx_pipe == nullptr) { continue; }
 
-      if (unlikely(recv_len < 0)) {
-        std::cerr << "Error receiving" << std::endl;
-        exit(4);
-      }
+      auto batch = rx_tx_pipe->PeekPkts();
+      for (auto pkt : batch) {
+        pkt_count++;
 
-      if (likely(recv_len > 0)) {
-        int processed_bytes = 0;
-        uint8_t* pkt = buf;
+        struct rte_ether_hdr* eth_hdr = ((struct rte_ether_hdr*) pkt);
 
-        while (processed_bytes < recv_len) {
-          pkt_count++;
+        if (likely(eth_hdr->ether_type ==
+                   rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
 
-          uint16_t pkt_len = enso::get_pkt_len(pkt);
-          uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
-          uint16_t pkt_aligned_len = nb_flits * 64;
-          struct rte_ether_hdr* eth_hdr = ((struct rte_ether_hdr*)pkt);
+          while (pkt_count >= cm.nextUpdate) {
+            struct rte_ipv4_hdr* ip_hdr =
+                ((struct rte_ipv4_hdr*)(eth_hdr + 1));
 
-          if (likely(eth_hdr->ether_type ==
-                     rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4))) {
-            while (pkt_count >= cm.nextUpdate) {
-              struct rte_ipv4_hdr* ip_hdr =
-                  ((struct rte_ipv4_hdr*)(eth_hdr + 1));
+            uint64_t flow_key =
+                (ip_hdr->src_addr | (((uint64_t)ip_hdr->dst_addr) << 32));
 
-              uint64_t flow_key =
-                  (ip_hdr->src_addr | (((uint64_t)ip_hdr->dst_addr) << 32));
-#ifdef NITRO_CMS
-              cm_processing(&cm, flow_key);
-#endif
+            #ifdef NITRO_CMS
+            cm_processing(&cm, flow_key);
+            #endif
 
-#ifdef NITRO_CS
-              cs_processing(&cs, flow_key);
-#endif
-            }
+            #ifdef NITRO_CS
+            cs_processing(&cs, flow_key);
+            #endif
           }
-          // Swap MAC
-          auto temp_mac_addr = eth_hdr->s_addr;
-          eth_hdr->s_addr = eth_hdr->d_addr;
-          eth_hdr->d_addr = temp_mac_addr;
-
-          processed_bytes += pkt_aligned_len;
-          pkt += pkt_aligned_len;
-          ++nb_pkts;
         }
+        // Swap MAC
+        auto temp_mac_addr = eth_hdr->s_addr;
+        eth_hdr->s_addr = eth_hdr->d_addr;
+        eth_hdr->d_addr = temp_mac_addr;
 
-        ++nb_batches;
-        recv_bytes += recv_len;
-
-#ifdef SEND_BACK
-        uint64_t phys_addr = enso::convert_buf_addr_to_phys(socket_fd, buf);
-        enso::send(socket_fd, (void*)phys_addr, recv_len, 0);
-
-        // TODO(sadok): This should be transparent to the app.
-        // Save transmission request so that we can free the buffer once
-        // it's complete.
-        tx_pending_requests[tx_pr_tail].socket_fd = socket_fd;
-        tx_pending_requests[tx_pr_tail].length = recv_len;
-        tx_pr_tail = (tx_pr_tail + 1) % (enso::kMaxPendingTxRequestsests + 1);
-#else
-        free_enso_pipe(socket_fd, recv_len);
-#endif
+        ++nb_pkts;
       }
+      uint32_t batch_length = batch.processed_bytes();
+      rx_tx_pipe->ConfirmBytes(batch_length);
 
-#ifdef SEND_BACK
-      uint32_t nb_tx_completions = enso::get_completions(0);
-
-      // Free data that was already sent.
-      for (uint32_t i = 0; i < nb_tx_completions; ++i) {
-        tx_pending_request_t tx_req = tx_pending_requests[tx_pr_head];
-        enso::free_enso_pipe(tx_req.socket_fd, tx_req.length);
-        tx_pr_head = (tx_pr_head + 1) % (enso::kMaxPendingTxRequests + 1);
-      }
-#endif
+      ++nb_batches;
+      recv_bytes += batch_length;
+      rx_tx_pipe->SendAndFree(batch_length);
     }
     print_sketch(&cm, "output_enso_nitrosketch.txt");
-
-    // TODO(sadok): it is also common to use the close() syscall to close a
-    // UDP socket.
-    for (int socket_fd = 0; socket_fd < nb_queues; ++socket_fd) {
-      enso::print_sock_stats(socket_fd);
-      enso::shutdown(socket_fd, SHUT_RDWR);
-    }
-
-    delete[] tx_pending_requests;
   });
 
   cpu_set_t cpuset;

@@ -3,6 +3,8 @@
 
 #include <fstream>
 
+#include "xxhash.h"
+
 // NitroSketch: DS decl
 #ifdef NITRO_CMS
 // NitroSketch w/ Count-min:

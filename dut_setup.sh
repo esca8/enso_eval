@@ -44,8 +44,15 @@ cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
 make
 
-# DPDK Echo
+# DPDK Echo.
 cd $SCRIPT_DIR/dpdk_echo
+mkdir -p build_release
+cd build_release
+cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..
+make
+
+# Packet Copies.
+cd $SCRIPT_DIR/pktcopy
 mkdir -p build_release
 cd build_release
 cmake -DCMAKE_BUILD_TYPE=Release -D CMAKE_C_COMPILER=gcc-9 -D CMAKE_CXX_COMPILER=g++-9 ..

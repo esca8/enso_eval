@@ -52,6 +52,11 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
     RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     config["paths"]["dut_enso_echo_cmd"] = RUN_ENSO_ECHO_CMD
 
+    RUN_ENSO_FORWARD_CMD = (
+        f"sudo {DUT_ENSO_PATH}/build/software/examples/l2_forward"
+    )
+    config["paths"]["dut_enso_forward_cmd"] = RUN_ENSO_FORWARD_CMD
+
     RUN_ENSO_ECHO_PREFETCH_CMD = (
         f"sudo {DUT_ENSO_PATH}/build/software/examples/echo_prefetch"
     )
@@ -61,6 +66,11 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
         f"sudo {DUT_ENSO_EVAL_PATH}/dpdk_echo/build_release/bin/dpdk_echo"
     )
     config["paths"]["dut_dpdk_echo_cmd"] = RUN_DPDK_ECHO_CMD
+
+    RUN_DPDK_FORWARD_CMD = (
+        f"sudo {DUT_ENSO_EVAL_PATH}/pktcopy/build_release/bin/dpdk_pktcpy"
+    )
+    config["paths"]["dut_dpdk_forward_cmd"] = RUN_DPDK_FORWARD_CMD
 
     RUN_DUT_SETUP_CMD = f"{DUT_ENSO_EVAL_PATH}/dut_setup.sh"
     config["paths"]["dut_setup_cmd"] = RUN_DUT_SETUP_CMD

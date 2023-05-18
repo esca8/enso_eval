@@ -256,7 +256,7 @@ class Dut:
             pkt_size,
             max_throughput=max_throughput,
             precision=precision,
-            target_duration=1,
+            target_duration=5,
             log_file=pktgen.log_file,
         )
         return throughput

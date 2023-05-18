@@ -65,7 +65,7 @@ Assuming that you are ssh'ing from a local machine into a remote DUT-style setup
 
 ### Running with Ensō
 
-3. If you are using the Ensō-based versions of the server or client (or both), you must first run the `enso` command on the corresponding machine(s) as described [here](https://crossroadsfpga.github.io/enso/running/#loading-the-bitstream-and-configuring-the-nic).
+3. If you are using the Ensō-based versions of the server or client (or both), you must first run the `enso` command on the corresponding machine(s) as described [here](https://enso.cs.cmu.edu/running/#loading-the-bitstream-and-configuring-the-nic).
 
 ### Running the MICA Client and Server
 

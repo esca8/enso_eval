@@ -6,7 +6,7 @@
   <img align="right" width="200" alt="Enso" src="./docs/assets/enso-black.svg">
 </picture>
 
-Ensō is a high-performance streaming interface for NIC-application communication. Here you will find the scripts and instructions to reproduce the main claims in the [OSDI '23](https://www.usenix.org/conference/osdi23) paper. We also include the applications modified to use Ensō that we use as part of the evaluation. Refer to the [Ensō repository](https://github.com/crossroadsfpga/enso/) for Ensō's source code and to the [Ensō documentation](https://crossroadsfpga.github.io/enso/) for more information on how to use Ensō for your own projects.
+Ensō is a high-performance streaming interface for NIC-application communication. Here you will find the scripts and instructions to reproduce the main claims in the [OSDI '23](https://www.usenix.org/conference/osdi23) paper. We also include the applications modified to use Ensō that we use as part of the evaluation. Refer to the [Ensō repository](https://github.com/crossroadsfpga/enso/) for Ensō's source code and to the [Ensō documentation](https://enso.cs.cmu.edu/) for more information on how to use Ensō for your own projects.
 
 The instructions are split into two sections. The [first section](#getting-started-instructions) explains how to setup the environment and manually run an experiment using an echo server. The [second section](#detailed-instructions) explains how to automatically run experiments to verify the main claims in the paper.
 
@@ -25,7 +25,7 @@ The DUT machine and the Packet Generator machine should be equipped with an Inte
 
 ### Requirements
 
-Both the DUT and Packet Generator machines should be capable of running Ensō. Refer to [Ensō's Setup](https://crossroadsfpga.github.io/enso/getting_started/) for the system requirements and dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
+Both the DUT and Packet Generator machines should be capable of running Ensō. Refer to [Ensō's Setup](https://enso.cs.cmu.edu/getting_started/) for the system requirements and dependencies. If the DUT and the Packet Generator machines are running Ubuntu, the `experiment.py` script will attempt to automatically install the dependencies for you.
 
 In addition, the client machine should have `python3.9` or later installed as well as `rsync` and `ssh`. These are **not** automatically installed by the experiment script.
 
@@ -73,7 +73,7 @@ With the repository cloned, you can automatically setup the experiment environme
 ./setup.sh --download
 ```
 
-[^1]: Refer to the [Ensō documentation](https://crossroadsfpga.github.io/enso/compiling_hardware/) for more information on how to synthesize the bitstream.
+[^1]: Refer to the [Ensō documentation](https://enso.cs.cmu.edu/compiling_hardware/) for more information on how to synthesize the bitstream.
 
 The script will also automatically clone the Ensō repository, install some python dependencies needed in the client machine and pre-populate the `experiment_config.toml` configuration file.
 
@@ -186,7 +186,7 @@ After running the command above, you should see the echo server forwarding 1000 
 get_top_stats
 ```
 
-You should pay attention to the first two counters: `IN_PKT` and `OUT_PKT`. These show the number of packets that entered the NIC (RX) and left the NIC (TX). You may refer to the [Hardware Counter docs](https://crossroadsfpga.github.io/enso/hardware/counters/) for a description of each counter.
+You should pay attention to the first two counters: `IN_PKT` and `OUT_PKT`. These show the number of packets that entered the NIC (RX) and left the NIC (TX). You may refer to the [Hardware Counter docs](https://enso.cs.cmu.edu/hardware/counters/) for a description of each counter.
 
 You can also have EnsōGen send an unlimited number of packets by suppressing the `--count` option. This will send packets until you press `Ctrl+C` on the EnsōGen terminal. Let's use this to verify the throughput of the echo server:
 

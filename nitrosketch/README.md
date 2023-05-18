@@ -31,7 +31,7 @@ Also note that NitroSketch uses hash of the 5-tuple to direct packets to cores. 
 enso <enso path> --host <host> --fpga <fpga id> --fallback-queues 4
 ```
 
-You may also set the number of fallback queues using the JTAG console. Refer to the [docs](https://crossroadsfpga.github.io/enso/primitives/rx_enso_pipe/#binding-and-flow-steering) for more information.
+You may also set the number of fallback queues using the JTAG console. Refer to the [docs](https://enso.cs.cmu.edu/primitives/rx_enso_pipe/#binding-and-flow-steering) for more information.
 
 ### DPDK
 

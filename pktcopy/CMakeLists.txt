@@ -28,10 +28,10 @@ include_directories(${dpdk_INCLUDE_DIRS})
 set(RTE_TARGET x86_64-native-linuxapp-gcc)
 
 # Sources
-add_executable(enso_pktcpy
-    enso_pktcpy.cc
-    enso_userlib.cc
-)
+# add_executable(enso_pktcpy
+#     enso_pktcpy.cc
+#     enso_userlib.cc
+# )
 
 add_executable(dpdk_pktcpy
     dpdk_pktcpy.cc
@@ -39,4 +39,4 @@ add_executable(dpdk_pktcpy
 
 # Link libraries
 target_link_libraries(dpdk_pktcpy ${dpdk_LIBRARIES})
-target_link_libraries(enso_pktcpy pthread "enso" ${dpdk_LIBRARIES})
+# target_link_libraries(enso_pktcpy pthread "enso" ${dpdk_LIBRARIES})

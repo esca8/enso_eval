@@ -1151,6 +1151,7 @@ async def load_pktgen(
             pktgen_nic,
             pcie_addr=pcie_addr,
             log_file=pktgen_log_file,
+            check_tx_rate=True,
         )
 
     console.log("[green]Done loading Pktgen NIC")

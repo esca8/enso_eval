@@ -163,6 +163,7 @@ class DatagramServer {
     #endif // USE_ENSO
 
     bool prepare(size_t index);
+    uint64_t get_timestamp(size_t index);
     Operation get_operation(size_t index);
     uint64_t get_key_hash(size_t index);
     const char* get_key(size_t index);
@@ -200,6 +201,7 @@ class DatagramServer {
       const char* key;
       const char* value;
       uint64_t key_hash;
+      uint64_t timestamp;
       uint32_t value_length;
       uint32_t opaque;
       uint8_t key_length;

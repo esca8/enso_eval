@@ -39,6 +39,8 @@ struct RequestHeader {
   uint32_t opaque;
   uint32_t reserved1;
   // 24
+  uint64_t timestamp;
+  // 32
   // Key-value data
 };
 
@@ -183,6 +185,8 @@ class RequestBatchReader {
     return true;
   }
 
+  uint64_t get_timestamp() const { return h_->timestamp; }
+
   Operation get_operation() const {
     return static_cast<Operation>(h_->operation);
   }
@@ -320,7 +324,8 @@ class RequestBatchBuilder {
 
   void append_request_no_key_value(Operation operation, Result result,
                                    uint32_t opaque, uint64_t key_hash,
-                                   size_t key_length, size_t value_length) {
+                                   size_t key_length, size_t value_length,
+                                   uint64_t timestamp) {
     assert(has_sufficient_space(key_length, value_length));
     assert(count_ != 0xff);
     assert(key_length < (1 << 8));
@@ -328,6 +333,7 @@ class RequestBatchBuilder {
 
     h_->operation = static_cast<uint8_t>(operation);
     h_->result = static_cast<uint8_t>(result);
+    h_->timestamp = timestamp;
     h_->key_hash = key_hash;
     h_->opaque = opaque;
     h_->reserved0 = 0;
@@ -344,7 +350,7 @@ class RequestBatchBuilder {
 
   void append_request(Operation operation, Result result, uint32_t opaque,
                       uint64_t key_hash, const char* key, size_t key_length,
-                      const char* value, size_t value_length) {
+                      const char* value, size_t value_length, uint64_t timestamp) {
     assert(has_sufficient_space(key_length, value_length));
     assert(count_ != 0xff);
     assert(key_length < (1 << 8));
@@ -352,6 +358,7 @@ class RequestBatchBuilder {
 
     h_->operation = static_cast<uint8_t>(operation);
     h_->result = static_cast<uint8_t>(result);
+    h_->timestamp = timestamp;
     h_->key_hash = key_hash;
     h_->opaque = opaque;
     h_->reserved0 = 0;

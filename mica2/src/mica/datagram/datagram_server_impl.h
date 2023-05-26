@@ -633,6 +633,14 @@ uint32_t DatagramServer<StaticConfig>::RequestAccessor::get_opaque(
 }
 
 template <class StaticConfig>
+uint64_t DatagramServer<StaticConfig>::RequestAccessor::get_timestamp(
+    size_t index) {
+  assert(index >= next_index_to_retire_);
+  assert(index < next_index_to_prepare_);
+  return requests_[index & kParsedRequestMask].timestamp;
+}
+
+template <class StaticConfig>
 void DatagramServer<StaticConfig>::RequestAccessor::retire(size_t index) {
   assert(index == next_index_to_retire_);
 
@@ -641,7 +649,8 @@ void DatagramServer<StaticConfig>::RequestAccessor::retire(size_t index) {
 
   pending_response_batch_.b.append_request_no_key_value(
       get_operation(index), pending_response_batch_.result, get_opaque(index),
-      get_key_hash(index), 0, pending_response_batch_.value_length);
+      get_key_hash(index), 0, pending_response_batch_.value_length,
+      get_timestamp(index));
 
   bool last_in_packet = requests_[index & kParsedRequestMask].last_in_packet;
 
@@ -700,6 +709,7 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
       pr.value = r.get_value();
       pr.value_length = static_cast<uint32_t>(r.get_value_length());
       pr.opaque = r.get_opaque();
+      pr.timestamp = r.get_timestamp();
       pr.last_in_packet = 0;
 
       next_index_to_prepare_++;
@@ -762,6 +772,7 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
       pr.value = r.get_value();
       pr.value_length = static_cast<uint32_t>(r.get_value_length());
       pr.opaque = r.get_opaque();
+      pr.timestamp = r.get_timestamp();
       pr.last_in_packet = 0;
 
       next_index_to_prepare_++;

@@ -462,7 +462,7 @@ void DatagramClient<StaticConfig>::probe_send(RXTXState& rx_tx_state,
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
   b.append_request(Operation::kNoopRead, Result::kSuccess, opaque, 0, nullptr,
-                   0, nullptr, 0);
+                   0, nullptr, 0, stopwatch_.now());
 
   b.finalize();
 
@@ -511,7 +511,7 @@ void DatagramClient<StaticConfig>::probe_send(EndpointId eid,
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
   b.append_request(Operation::kNoopRead, Result::kSuccess, opaque, 0, nullptr,
-                   0, nullptr, 0);
+                   0, nullptr, 0, stopwatch_.now());
 
   b.finalize();
 
@@ -643,6 +643,11 @@ void DatagramClient<StaticConfig>::handle_response(ResponseHandler& rh) {
               worker_stats_[lcore_id].num_operations_succeeded++;
             else if (result == Result::kRejected)
               worker_stats_[lcore_id].num_operations_rejected++;
+
+            uint64_t timestamp = r.get_timestamp();
+            worker_stats_[lcore_id].num_latency_samples++;
+            double time_diff_us = stopwatch_.diff_in_us(now, timestamp);
+            worker_stats_[lcore_id].total_latency_in_us += static_cast<uint64_t>(time_diff_us);
           }
         }
         rx_tx_state.rx_pipe->Clear();
@@ -724,6 +729,11 @@ void DatagramClient<StaticConfig>::handle_response(ResponseHandler& rh) {
             worker_stats_[lcore_id].num_operations_succeeded++;
           else if (result == Result::kRejected)
             worker_stats_[lcore_id].num_operations_rejected++;
+
+          uint64_t timestamp = r.get_timestamp();
+          worker_stats_[lcore_id].num_latency_samples++;
+          double time_diff_us = stopwatch_.diff_in_us(now, timestamp);
+          worker_stats_[lcore_id].total_latency_in_us += static_cast<uint64_t>(time_diff_us);
         }
       }
 
@@ -934,7 +944,7 @@ DatagramClient<StaticConfig>::append_request(
 
   // Append a request.
   prb->b.append_request(operation, Result::kSuccess, opaque, key_hash, key,
-                        key_length, value, value_length);
+                        key_length, value, value_length, now);
 
   if (prb->b.get_count() >= StaticConfig::kMaxRequestBatchSize) {
     if (StaticConfig::kVerbose)
@@ -1302,6 +1312,8 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
   uint64_t total_operations_succeeded = 0;
   uint64_t total_operations_rejected = 0;
   uint64_t total_operations_timeout = 0;
+  uint64_t total_latency_samples = 0;
+  uint64_t total_latency_in_us = 0;
 
   uint64_t rx_bursts = 0;
   uint64_t rx_packets = 0;
@@ -1338,6 +1350,18 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
       uint64_t v = worker_stats_[lcore_id].num_operations_timeout;
       uint64_t& last_v = worker_stats_[lcore_id].last_num_operations_timeout;
       total_operations_timeout += v - last_v;
+      last_v = v;
+    }
+    {
+      uint64_t v = worker_stats_[lcore_id].num_latency_samples;
+      uint64_t& last_v = worker_stats_[lcore_id].last_num_latency_samples;
+      total_latency_samples += v - last_v;
+      last_v = v;
+    }
+    {
+      uint64_t v = worker_stats_[lcore_id].total_latency_in_us;
+      uint64_t& last_v = worker_stats_[lcore_id].last_total_latency_in_us;
+      total_latency_in_us += v - last_v;
       last_v = v;
     }
   }
@@ -1389,6 +1413,9 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
   double timeout_rate =
       static_cast<double>(total_operations_timeout) /
       static_cast<double>(std::max(total_operations_done, uint64_t(1)));
+  double latency_accept_rate = (
+      static_cast<double>(total_latency_samples) /
+      static_cast<double>(std::max(total_operations_done, uint64_t(1))));
 
   printf("tput=%7.3lf Mops",
          static_cast<double>(total_operations_done) / time_diff / 1000000.);
@@ -1405,6 +1432,10 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
              static_cast<double>(std::max(tx_bursts, uint64_t(1))));
   printf(", TX_drop=%7.3lf Mpps",
          static_cast<double>(tx_dropped) / time_diff / 1000000.);
+  printf(", avg_latency=%5.2lf us (%5.2lf%% of total)",
+         static_cast<double>(total_latency_in_us) /
+         static_cast<double>(std::max(total_latency_samples, uint64_t(1))),
+         latency_accept_rate * 100);
   printf(", threads=%2" PRIu64 "/%2zu", total_alive,
          ::mica::util::lcore.lcore_count());
 

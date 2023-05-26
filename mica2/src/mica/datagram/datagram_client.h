@@ -315,11 +315,15 @@ class DatagramClient {
     uint64_t num_operations_succeeded;
     uint64_t num_operations_rejected;
     uint64_t num_operations_timeout;
+    uint64_t num_latency_samples;
+    uint64_t total_latency_in_us;
 
     uint64_t last_num_operations_done;
     uint64_t last_num_operations_succeeded;
     uint64_t last_num_operations_rejected;
     uint64_t last_num_operations_timeout;
+    uint64_t last_num_latency_samples;
+    uint64_t last_total_latency_in_us;
   } __attribute__((aligned(128)));
 
   struct EndpointStats {

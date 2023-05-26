@@ -86,14 +86,15 @@ int worker_proc(void* arg) {
   sw.init_start();
   sw.init_end();
 
-  uint64_t key_i;
-  uint64_t key_hash;
-  size_t key_length = sizeof(key_i);
-  char* key = reinterpret_cast<char*>(&key_i);
+  const size_t key_length = 8;
+  const size_t value_length = 8;
 
-  uint64_t value_i;
-  size_t value_length = sizeof(value_i);
-  char* value = reinterpret_cast<char*>(&value_i);
+  uint64_t key_hash;
+  uint64_t key_i[key_length / 8]{};
+  char* key = reinterpret_cast<char*>(&(key_i[0]));
+
+  uint64_t value_i[value_length / 8]{};
+  char* value = reinterpret_cast<char*>(&(value_i[0]));
 
   bool use_noop = false;
   // bool use_noop = true;
@@ -110,7 +111,7 @@ int worker_proc(void* arg) {
     bool is_get = op_r <= get_threshold;
 
     // Generate the key.
-    key_i = zg.next();
+    key_i[0] = zg.next();
     key_hash = hash(key, key_length);
 
     uint64_t now = sw.now();
@@ -125,14 +126,14 @@ int worker_proc(void* arg) {
       if (is_get)
         client.get(key_hash, key, key_length);
       else {
-        value_i = seq;
+        value_i[0] = seq;
         client.set(key_hash, key, key_length, value, value_length, true);
       }
     } else {
       if (is_get)
         client.noop_read(key_hash, key, key_length);
       else {
-        value_i = seq;
+        value_i[0] = seq;
         client.noop_write(key_hash, key, key_length, value, value_length);
       }
     }

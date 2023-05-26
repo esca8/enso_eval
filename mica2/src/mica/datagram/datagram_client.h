@@ -34,7 +34,7 @@ struct BasicDatagramClientConfig {
   } Argument;
 
   // The maximum number of LCore to support.
-  static constexpr size_t kMaxLCoreCount = 64;
+  static constexpr size_t kMaxLCoreCount = 16;
 
   // The maximum size of a request batch.
   static constexpr uint16_t kMaxRequestBatchSize = 1;
@@ -43,7 +43,7 @@ struct BasicDatagramClientConfig {
   // static constexpr uint16_t kRequestBatchTimeout = 1;
 
   // The maximum number of outstanding requests.
-  static constexpr uint32_t kMaxOutstandingRequestCount = 1024;
+  static constexpr uint32_t kMaxOutstandingRequestCount = 4096;
 
   // The request timeout in microseconds.
   static constexpr uint16_t kRequestTimeout = 1000;
@@ -70,10 +70,10 @@ struct BasicDatagramClientConfig {
   static constexpr uint32_t kProbeInterval = 1 * 1000 * 1000;
 
   // The maximum number of partitions per server.
-  static constexpr uint16_t kMaxPartitionsPerServer = 256;
+  static constexpr uint16_t kMaxPartitionsPerServer = 32;
 
   // The maximum number of endpoints per server.
-  static constexpr uint16_t kMaxEndpointsPerServer = 32;
+  static constexpr uint16_t kMaxEndpointsPerServer = 128;
 
   // Skip RX.  Use this for full-speed TX with (distorted) key distribution to
   // stress test the server.

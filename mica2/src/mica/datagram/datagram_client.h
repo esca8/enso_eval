@@ -75,6 +75,9 @@ struct BasicDatagramClientConfig {
   // The maximum number of endpoints per server.
   static constexpr uint16_t kMaxEndpointsPerServer = 128;
 
+  // The maximum number of endpoints per lcore.
+  static constexpr uint16_t kMaxEndpointsPerLCore = 8;
+
   // Skip RX.  Use this for full-speed TX with (distorted) key distribution to
   // stress test the server.
   static constexpr bool kSkipRX = false;
@@ -234,8 +237,11 @@ class DatagramClient {
   struct PendingRequestBatch {
     RequestBatchBuilder<PacketBuffer> b;
 
-    // Remote endpoint index to use.
-    uint16_t remote_eid_index;
+    uint16_t num_remote_eid_indices = 0;
+    std::array<uint16_t, StaticConfig::kMaxEndpointsPerLCore> remote_eid_indices{};
+
+    // Current remote endpoint index to use.
+    uint16_t current_remote_eid_index = 0;
     // Remote endpoint will be chosen round-robin for concurrent access.
     uint8_t round_robin;
   };

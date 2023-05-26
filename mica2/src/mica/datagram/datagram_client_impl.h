@@ -376,20 +376,14 @@ void DatagramClient<StaticConfig>::probe_reachability(volatile bool& quit) {
       }
     }
 
-    #ifndef USE_ENSO
-    make_new_pending_request_batch(rs.c);
-    #endif // USE_ENSO
-    rs.c.remote_eid_index = 0;
-    rs.c.round_robin = 1;
-
     for (uint16_t partition_id = 0; partition_id < s.partition_count;
          partition_id++) {
       #ifndef USE_ENSO
       make_new_pending_request_batch(rs.e[partition_id]);
       #endif // USE_ENSO
 
-      rs.e[partition_id].remote_eid_index =
-          StaticConfig::kMaxEndpointsPerServer;
+      rs.e[partition_id].current_remote_eid_index = 0;
+      rs.e[partition_id].num_remote_eid_indices = 0;
       rs.e[partition_id].round_robin = 0;
     }
   }
@@ -410,26 +404,32 @@ void DatagramClient<StaticConfig>::update_remote_eid() {
 
     for (uint16_t partition_id = 0; partition_id < s.partition_count;
          partition_id++) {
+      auto& count = rs.e[partition_id].num_remote_eid_indices;
+      count = 0; // Number of co-located EPs for this partition
+
       for (uint16_t remote_eindex = 0; remote_eindex < s.endpoint_count;
            remote_eindex++) {
         if (s.endpoints[remote_eindex].owner_lcore_id !=
             s.partitions[partition_id].owner_lcore_id)
           continue;
-        if (rs.e[partition_id].remote_eid_index == remote_eindex) continue;
 
-        rs.e[partition_id].remote_eid_index = remote_eindex;
+        rs.e[partition_id].remote_eid_indices[count++] = remote_eindex;
+        assert(count <= StaticConfig::kMaxEndpointsPerLCore);
 
         printf("remote endpoint %2" PRIu32 " <-> partition %" PRIu16
                " on server %s\n",
                s.endpoints[remote_eindex].eid, partition_id,
                s.server_name.c_str());
-        break;
       }
-      if (rs.e[partition_id].remote_eid_index ==
-          StaticConfig::kMaxEndpointsPerServer) {
+      if (count == 0) {
         printf("no remote endpoint can handle remote partition %" PRIu16
                " on server %s\n",
                partition_id, s.server_name.c_str());
+      }
+      else {
+        std::cout << "remote partition " << partition_id << " on server "
+                  << s.server_name << " can be served by " << count
+                  << " endpoints" << std::endl;
       }
     }
   }
@@ -906,12 +906,13 @@ DatagramClient<StaticConfig>::append_request(
 
   #ifdef USE_ENSO
   // No available remote endpoint.
-  if (prb->remote_eid_index == StaticConfig::kMaxEndpointsPerServer) {
+  if (prb->num_remote_eid_indices == 0) {
     if (StaticConfig::kVerbose) printf("no remote endpoint found\n");
     return kNullRD;
   }
 
-  uint16_t eindex = request_state.local_eid_index[prb->remote_eid_index];
+  uint16_t eindex = request_state.local_eid_index[
+    prb->current_remote_eid_index];
 
   // No available local endpoint.
   if (eindex == StaticConfig::kMaxEndpointsPerServer) {
@@ -920,7 +921,8 @@ DatagramClient<StaticConfig>::append_request(
   }
 
   auto& rx_tx_state = thread_state.rx_tx_states[eindex];
-  const ServerEndpointInfo& sei = s.endpoints[prb->remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[
+    prb->current_remote_eid_index];
 
   if (StaticConfig::kVerbose) {
     // printf("server_index: %" PRIu32 "\n", server_index);
@@ -932,8 +934,6 @@ DatagramClient<StaticConfig>::append_request(
 
   make_new_pending_request_batch(rx_tx_state, *prb);
   #endif // USE_ENSO
-
-  // auto& rx_tx_state = thread_state.rx_tx_states[prb->remote_eid_index];
 
   // Allocate an event id.
   RequestDescriptor rd = allocate_rd(thread_state, now, arg);
@@ -1086,7 +1086,7 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   assert(prb.b.get_count() != 0);
 
   auto& s = servers_[server_index];
-  const ServerEndpointInfo& sei = s.endpoints[prb.remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[prb.current_remote_eid_index];
 
   if (rx_tx_state.pending_tx.count == 0)
     rx_tx_state.pending_tx.oldest_time = now;
@@ -1115,9 +1115,9 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
     printf("local endpoint %" PRIu32 ": pending_tx.count: %" PRIu16 "\n",
            rx_tx_state.eid, rx_tx_state.pending_tx.count);
 
-  if (prb.round_robin) {
-    prb.remote_eid_index++;
-    if (prb.remote_eid_index == s.endpoint_count) prb.remote_eid_index = 0;
+  prb.current_remote_eid_index++;
+  if (prb.current_remote_eid_index == prb.num_remote_eid_indices) {
+    prb.current_remote_eid_index = 0;
   }
 
   check_pending_tx_full(rx_tx_state);
@@ -1130,14 +1130,15 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   assert(prb.b.get_count() != 0);
 
   // No available remote endpoint.
-  if (prb.remote_eid_index == StaticConfig::kMaxEndpointsPerServer) {
+  if (prb.num_remote_eid_indices == 0) {
     if (StaticConfig::kVerbose) printf("no remote endpoint found\n");
     network_->release(prb.b.get_buffer());
     return;
   }
 
+  uint16_t remote_eid_index = prb.remote_eid_indices[prb.current_remote_eid_index];
   auto& request_state = thread_state.request_states[server_index];
-  uint16_t eindex = request_state.local_eid_index[prb.remote_eid_index];
+  uint16_t eindex = request_state.local_eid_index[remote_eid_index];
 
   // No available local endpoint.
   if (eindex == StaticConfig::kMaxEndpointsPerServer) {
@@ -1147,7 +1148,7 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   }
 
   auto& s = servers_[server_index];
-  const ServerEndpointInfo& sei = s.endpoints[prb.remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[remote_eid_index];
 
   auto& rx_tx_state = thread_state.rx_tx_states[eindex];
 
@@ -1187,9 +1188,9 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
     printf("local endpoint %" PRIu32 ": pending_tx.count: %" PRIu16 "\n",
            rx_tx_state.eid, rx_tx_state.pending_tx.count);
 
-  if (prb.round_robin) {
-    prb.remote_eid_index++;
-    if (prb.remote_eid_index == s.endpoint_count) prb.remote_eid_index = 0;
+  prb.current_remote_eid_index++;
+  if (prb.current_remote_eid_index == prb.num_remote_eid_indices) {
+    prb.current_remote_eid_index = 0;
   }
 
   check_pending_tx_full(rx_tx_state);

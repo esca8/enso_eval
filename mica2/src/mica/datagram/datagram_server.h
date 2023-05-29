@@ -92,6 +92,7 @@ class DatagramServer {
 
     #ifdef USE_ENSO
     enso::TxPipe* tx_pipe;
+    enso::RxPipe* rx_pipe;
     #endif // USE_ENSO
 
     struct PendingTX {

@@ -219,41 +219,43 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
     auto tx_pipe = device->AllocateTxPipe();
     assert(tx_pipe != nullptr); // Sanity check
     rx_tx_states[i].tx_pipe = tx_pipe;
+    rx_tx_states[i].rx_pipe = rx_pipe;
   }
   #endif // USE_ENSO
 
   uint64_t last_status_report = stopwatch_.now();
-  uint32_t report_status_check = 0;
-  const uint32_t report_status_check_max = 0xffff;
-
   RequestAccessor ra(this, &worker_stats_[lcore_id], lcore_id);
 
   size_t next_index = 0;
   while (!stopping_) {
 
     #ifdef USE_ENSO
-    enso::RxPipe* rx_pipe = device->NextRxPipeToRecv();
-    if (rx_pipe == nullptr) { continue; }
+    // Choose the next endpoint.
+    auto rx_tx_state = &(rx_tx_states[next_index]);
+    if (++next_index == rx_tx_states.size()) { next_index = 0; }
 
+    enso::RxPipe* rx_pipe = rx_tx_state->rx_pipe;
     auto bufs = rx_pipe->RecvPkts(::mica::network::Enso::kRXBurst);
-    RXTXState* rx_tx_state = (RXTXState*) rx_pipe->context();
+
     uint64_t now = stopwatch_.now();
+    if (bufs.available_bytes() > 0) {
+      rx_pipe->Prefetch(); // Prefetch the next batch
+      ra.setup(rx_tx_state, bufs, now);
+      processor_->process(ra);
+      rx_pipe->Clear();
 
-    ra.setup(rx_tx_state, bufs, now);
-    processor_->process(ra);
-    rx_pipe->Clear();
-
-    // Perform TX
-    uint32_t tx_size = (rx_tx_state->pending_tx.current_tx_buffer -
-                        rx_tx_state->pending_tx.start_tx_buffer);
-    if (tx_size > 0) {
-      rx_tx_state->tx_pipe->SendAndFree(tx_size);
-      if (StaticConfig::kVerbose)
-        printf("lcore %2zu: sent %" PRIu16 " packets\n",
-               lcore_id, rx_tx_state->pending_tx.count);
+      // Perform TX
+      uint32_t tx_size = (rx_tx_state->pending_tx.current_tx_buffer -
+                          rx_tx_state->pending_tx.start_tx_buffer);
+      if (likely(tx_size > 0)) {
+        rx_tx_state->tx_pipe->SendAndFree(tx_size);
+        if (StaticConfig::kVerbose) {
+          printf("lcore %2zu: sent %" PRIu16 " packets\n",
+                lcore_id, rx_tx_state->pending_tx.count);
+        }
+      }
+      rx_tx_state->pending_tx.count = 0;
     }
-    rx_tx_state->pending_tx.count = 0;
-
     #else
     auto& rx_tx_state = rx_tx_states[next_index];
 
@@ -282,14 +284,10 @@ void DatagramServer<StaticConfig>::worker_proc(uint16_t lcore_id) {
     #endif // USE_ENSO
 
     // See if we need to report the status.
-    if (lcore_id == 0 && ++report_status_check >= report_status_check_max) {
-      report_status_check = 0;
-
-      double time_diff = stopwatch_.diff(now, last_status_report);
-      if (time_diff >= 1.) {
-        last_status_report = now;
-        report_status(time_diff);
-      }
+    double time_diff = stopwatch_.diff(now, last_status_report);
+    if ((lcore_id == 0) && (time_diff >= 1.)) {
+      last_status_report = now;
+      report_status(time_diff);
     }
 
     processor_->apply_pending_owner_lcore_changes();
@@ -683,8 +681,9 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
   #ifdef USE_ENSO
   while (buf_iter_ != bufs_.end()) {
     auto buf = *buf_iter_;
-    RequestBatchReader<uint8_t> r(buf);
+    ++buf_iter_;
 
+    RequestBatchReader<uint8_t> r(buf);
     if (!r.is_valid() || !r.is_request()) {
       if (StaticConfig::kVerbose)
         printf("lcore %2zu: prepare_requests: invalid packet\n",
@@ -727,7 +726,6 @@ bool DatagramServer<StaticConfig>::RequestAccessor::parse_request_batch() {
     requests_[last_prepared].last_in_packet = 1;
 
     // Prepare only one request batch.
-    ++buf_iter_;
     return true;
   }
   #else

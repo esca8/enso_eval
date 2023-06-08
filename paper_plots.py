@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from itertools import cycle
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 from warnings import warn
 
 import click
@@ -1589,11 +1589,25 @@ def plot_rate_vs_nb_pipes(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         data.append(config_summary)
 
     # my_figsize = [width_third, height_third * 0.8]
+    # my_figsize = [width_third, height_third]
     my_figsize = [width, height * 0.8]
 
     def set_ticks(_, ax):
         ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
         ax.set_yticks([0, 50, 100, 150])
+
+        # for tick in ax.get_xticklabels():
+        #     tick.set_rotation(45)
+        #     tick.set_rotation_mode("anchor")
+        #     tick.set_ha("right")
+
+    # xtick_labels = []
+
+    # for x in nb_queues_list:
+    #     if x < 1024:
+    #         xtick_labels.append(str(x))
+    #     else:
+    #         xtick_labels.append(str(x//1024) + "k")
 
     xtick_labels = nb_queues_list
     bar_plot(
@@ -1606,6 +1620,9 @@ def plot_rate_vs_nb_pipes(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         opts,
         set_figsize=my_figsize,
         legend_kwargs={"loc": "lower right", "ncol": 2},
+        # legend_kwargs=dict(
+        #     loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
+        # ),
         width_scale=0.8,
         on_end=set_ticks,
     )
@@ -1651,8 +1668,10 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     data.append(config_summary)
 
     y_label = "Request rate (Mops)"
-
     xtick_labels = nb_cores_list
+    my_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
+    # my_figsize = [width_third, height_third]
+
     bar_plot(
         "Number of cores",
         y_label,
@@ -1661,24 +1680,31 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         fig_name,
         dest_dir,
         opts,
-        set_figsize=figsize_third,
+        set_figsize=my_figsize,
+        # legend_kwargs=dict(
+        #     loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
+        # ),
         on_end=lambda _, ax: ax.set_yticks([0, 10, 20, 30, 40, 50]),
     )
 
 
 def plot_mica_latency(
-    data_dir: Path, dest_dir: Path, opts: dict, lat_opt=False
+    data_dir: Path,
+    dest_dir: Path,
+    opts: dict,
+    cores: Optional[list[int]] = None,
+    fig_name: Optional[str] = None,
 ):
-    fig_name = "mica_latency"
+    if fig_name is None:
+        fig_name = "mica_latency"
+
+    if cores is None:
+        cores = [1, 4]
+
     config_file = "mica_latency.csv"
 
-    dpdk_tpt = []
-    dpdk_rtts = []
-    dpdk_errors = []
-
-    enso_tpt = []
-    enso_rtts = []
-    enso_errors = []
+    dpdk_by_cores = defaultdict(lambda: defaultdict(list))
+    enso_by_cores = defaultdict(lambda: defaultdict(list))
 
     config_file_path = data_dir / config_file
 
@@ -1688,33 +1714,63 @@ def plot_mica_latency(
     with open(config_file_path, newline="") as f:
         rd = csv.DictReader(f)
         for row in rd:
-            dpdk_tpt.append(float(row["tpt_dpdk"]))
-            dpdk_rtts.append(float(row["lat_dpdk"]))
-            dpdk_errors.append(float(row["lat_dpdk_err"]))
-            enso_tpt.append(float(row[f"tpt_{FILE_SUFFIX}"]))
-            enso_rtts.append(float(row[f"lat_{FILE_SUFFIX}"]))
-            enso_errors.append(float(row[f"lat_{FILE_SUFFIX}_err"]))
+            if int(row["cores"]) not in cores:
+                continue
+
+            dpdk_by_cores[row["cores"]]["tpt"].append(float(row["tpt_dpdk"]))
+            dpdk_by_cores[row["cores"]]["rtts"].append(float(row["lat_dpdk"]))
+            dpdk_by_cores[row["cores"]]["errors"].append(
+                float(row["lat_dpdk_err"])
+            )
+            enso_by_cores[row["cores"]]["tpt"].append(
+                float(row[f"tpt_{FILE_SUFFIX}"])
+            )
+            enso_by_cores[row["cores"]]["rtts"].append(
+                float(row[f"lat_{FILE_SUFFIX}"])
+            )
+            enso_by_cores[row["cores"]]["errors"].append(
+                float(row[f"lat_{FILE_SUFFIX}_err"])
+            )
 
     fig, ax = plt.subplots()
-    fig.set_size_inches(*figsize_third)
-    ax.plot(
-        enso_tpt,
-        enso_rtts,
-        label=SYSTEM_NAME,
-    )
 
-    ax.plot(
-        dpdk_tpt,
-        dpdk_rtts,
-        label=E810_NAME,
-    )
+    if len(cores) == 1:
+        # my_figsize = [doc.textwidth * inches_per_pt * 0.2, height_third]
+        my_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
+        fig.set_size_inches(*my_figsize)
+    else:
+        fig.set_size_inches(*figsize_third)
 
-    # ax.set_ylim(0, 50)
+    for c, data in enso_by_cores.items():
+        if len(cores) > 1:
+            core_str = f" {c} core"
+            if c != "1":
+                core_str += "s"
+        else:
+            core_str = ""
 
-    ax.set_xticks([0, 1, 2, 3, 4, 5, 6, 7])
+        ax.plot(data["tpt"], data["rtts"], label=f"{SYSTEM_NAME}{core_str}")
+
+    for c, data in dpdk_by_cores.items():
+        if len(cores) > 1:
+            core_str = f" {c} core"
+            if c != "1":
+                core_str += "s"
+        else:
+            core_str = ""
+
+        ax.plot(data["tpt"], data["rtts"], label=f"{E810_NAME}{core_str}")
+
+    ax.set_ylim(0, 85)
+
+    if cores == [1]:
+        ax.set_xticks([0, 1, 2, 3, 4, 5, 6, 7])
+    else:
+        ax.set_xticks([0, 5, 10, 15, 20, 25, 30])
+
     ax.set_yticks([0, 20, 40, 60, 80])
 
-    plt.legend()
+    plt.legend(handlelength=1.5)
 
     ax.set_xlabel("Offered load (Mops)")
     ax.set_ylabel(r"Latency ({\textmu}s)")
@@ -1724,12 +1780,45 @@ def plot_mica_latency(
 
     fig.tight_layout(pad=tight_layout_pad)
 
-    ax.text(5.5, 40, "Packet loss", color="#2ca02c", rotation=90.0)
+    # 1 core.
+    if cores == [1]:
+        ax.text(5.5, 40, "Packet loss", color="#2ca02c", rotation=90.0)
+
+    # 4 cores.
+    elif cores == [4]:
+        ax.text(22.3, 43, "Packet loss", color="#2ca02c", rotation=90.0)
+
+    # 1 and 4 cores.
+    elif cores == [1, 4]:
+        ax.text(
+            5, 36, "Packet loss", color="#FF7F00", rotation=90.0, fontsize=7
+        )
+        ax.text(
+            22.3, 43, "Packet loss", color="#654CFF", rotation=90.0, fontsize=7
+        )
+    else:
+        raise ValueError(f"Invalid cores: {cores}")
 
     plt.savefig(dest_dir / f"{fig_name}.pdf")
 
     if opts.get("save_png", False):
         plt.savefig(dest_dir / f"{fig_name}.png")
+
+
+def plot_mica_latency_1_core(
+    data_dir: Path, dest_dir: Path, opts: dict
+) -> None:
+    plot_mica_latency(
+        data_dir, dest_dir, opts, cores=[1], fig_name="mica_latency_1_core"
+    )
+
+
+def plot_mica_latency_4_cores(
+    data_dir: Path, dest_dir: Path, opts: dict
+) -> None:
+    plot_mica_latency(
+        data_dir, dest_dir, opts, cores=[4], fig_name="mica_latency_4_cores"
+    )
 
 
 def plot_log_monitor(data_dir: Path, dest_dir: Path, opts: dict) -> None:
@@ -1773,8 +1862,9 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path, opts: dict) -> None:
             # tick.set_fontsize(doc.tiny)
             ax.set_yticks([0, 25, 50, 75, 100])
 
-    # set_figsize = [width, height * 0.9]
-    set_figsize = figsize_third
+    set_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
+    # set_figsize = [doc.textwidth * inches_per_pt * 0.28, height_third]
+    # set_figsize = figsize_third
 
     bar_plot(
         "Target application log",
@@ -1915,6 +2005,8 @@ def main(data_dir, plot_dir, pick, png):
             plot_rate_vs_nb_pipes,
             plot_mica_throughput,
             plot_mica_latency,
+            plot_mica_latency_1_core,
+            plot_mica_latency_4_cores,
             plot_log_monitor,
             plot_motivation_pcie_bw,
             plot_motivation_cache,

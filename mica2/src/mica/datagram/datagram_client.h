@@ -34,7 +34,7 @@ struct BasicDatagramClientConfig {
   } Argument;
 
   // The maximum number of LCore to support.
-  static constexpr size_t kMaxLCoreCount = 64;
+  static constexpr size_t kMaxLCoreCount = 16;
 
   // The maximum size of a request batch.
   static constexpr uint16_t kMaxRequestBatchSize = 1;
@@ -43,7 +43,7 @@ struct BasicDatagramClientConfig {
   // static constexpr uint16_t kRequestBatchTimeout = 1;
 
   // The maximum number of outstanding requests.
-  static constexpr uint32_t kMaxOutstandingRequestCount = 1024;
+  static constexpr uint32_t kMaxOutstandingRequestCount = 4096;
 
   // The request timeout in microseconds.
   static constexpr uint16_t kRequestTimeout = 1000;
@@ -70,10 +70,13 @@ struct BasicDatagramClientConfig {
   static constexpr uint32_t kProbeInterval = 1 * 1000 * 1000;
 
   // The maximum number of partitions per server.
-  static constexpr uint16_t kMaxPartitionsPerServer = 256;
+  static constexpr uint16_t kMaxPartitionsPerServer = 32;
 
   // The maximum number of endpoints per server.
-  static constexpr uint16_t kMaxEndpointsPerServer = 32;
+  static constexpr uint16_t kMaxEndpointsPerServer = 128;
+
+  // The maximum number of endpoints per lcore.
+  static constexpr uint16_t kMaxEndpointsPerLCore = 8;
 
   // Skip RX.  Use this for full-speed TX with (distorted) key distribution to
   // stress test the server.
@@ -234,8 +237,11 @@ class DatagramClient {
   struct PendingRequestBatch {
     RequestBatchBuilder<PacketBuffer> b;
 
-    // Remote endpoint index to use.
-    uint16_t remote_eid_index;
+    uint16_t num_remote_eid_indices = 0;
+    std::array<uint16_t, StaticConfig::kMaxEndpointsPerLCore> remote_eid_indices{};
+
+    // Current remote endpoint index to use.
+    uint16_t current_remote_eid_index = 0;
     // Remote endpoint will be chosen round-robin for concurrent access.
     uint8_t round_robin;
   };
@@ -315,11 +321,15 @@ class DatagramClient {
     uint64_t num_operations_succeeded;
     uint64_t num_operations_rejected;
     uint64_t num_operations_timeout;
+    uint64_t num_latency_samples;
+    uint64_t total_latency_in_us;
 
     uint64_t last_num_operations_done;
     uint64_t last_num_operations_succeeded;
     uint64_t last_num_operations_rejected;
     uint64_t last_num_operations_timeout;
+    uint64_t last_num_latency_samples;
+    uint64_t last_total_latency_in_us;
   } __attribute__((aligned(128)));
 
   struct EndpointStats {

@@ -376,20 +376,14 @@ void DatagramClient<StaticConfig>::probe_reachability(volatile bool& quit) {
       }
     }
 
-    #ifndef USE_ENSO
-    make_new_pending_request_batch(rs.c);
-    #endif // USE_ENSO
-    rs.c.remote_eid_index = 0;
-    rs.c.round_robin = 1;
-
     for (uint16_t partition_id = 0; partition_id < s.partition_count;
          partition_id++) {
       #ifndef USE_ENSO
       make_new_pending_request_batch(rs.e[partition_id]);
       #endif // USE_ENSO
 
-      rs.e[partition_id].remote_eid_index =
-          StaticConfig::kMaxEndpointsPerServer;
+      rs.e[partition_id].current_remote_eid_index = 0;
+      rs.e[partition_id].num_remote_eid_indices = 0;
       rs.e[partition_id].round_robin = 0;
     }
   }
@@ -410,26 +404,32 @@ void DatagramClient<StaticConfig>::update_remote_eid() {
 
     for (uint16_t partition_id = 0; partition_id < s.partition_count;
          partition_id++) {
+      auto& count = rs.e[partition_id].num_remote_eid_indices;
+      count = 0; // Number of co-located EPs for this partition
+
       for (uint16_t remote_eindex = 0; remote_eindex < s.endpoint_count;
            remote_eindex++) {
         if (s.endpoints[remote_eindex].owner_lcore_id !=
             s.partitions[partition_id].owner_lcore_id)
           continue;
-        if (rs.e[partition_id].remote_eid_index == remote_eindex) continue;
 
-        rs.e[partition_id].remote_eid_index = remote_eindex;
+        rs.e[partition_id].remote_eid_indices[count++] = remote_eindex;
+        assert(count <= StaticConfig::kMaxEndpointsPerLCore);
 
         printf("remote endpoint %2" PRIu32 " <-> partition %" PRIu16
                " on server %s\n",
                s.endpoints[remote_eindex].eid, partition_id,
                s.server_name.c_str());
-        break;
       }
-      if (rs.e[partition_id].remote_eid_index ==
-          StaticConfig::kMaxEndpointsPerServer) {
+      if (count == 0) {
         printf("no remote endpoint can handle remote partition %" PRIu16
                " on server %s\n",
                partition_id, s.server_name.c_str());
+      }
+      else {
+        std::cout << "remote partition " << partition_id << " on server "
+                  << s.server_name << " can be served by " << count
+                  << " endpoints" << std::endl;
       }
     }
   }
@@ -462,7 +462,7 @@ void DatagramClient<StaticConfig>::probe_send(RXTXState& rx_tx_state,
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
   b.append_request(Operation::kNoopRead, Result::kSuccess, opaque, 0, nullptr,
-                   0, nullptr, 0);
+                   0, nullptr, 0, stopwatch_.now());
 
   b.finalize();
 
@@ -511,7 +511,7 @@ void DatagramClient<StaticConfig>::probe_send(EndpointId eid,
       (static_cast<uint32_t>(kNullRD) << 16) | static_cast<uint32_t>(sei.eid);
 
   b.append_request(Operation::kNoopRead, Result::kSuccess, opaque, 0, nullptr,
-                   0, nullptr, 0);
+                   0, nullptr, 0, stopwatch_.now());
 
   b.finalize();
 
@@ -643,6 +643,11 @@ void DatagramClient<StaticConfig>::handle_response(ResponseHandler& rh) {
               worker_stats_[lcore_id].num_operations_succeeded++;
             else if (result == Result::kRejected)
               worker_stats_[lcore_id].num_operations_rejected++;
+
+            uint64_t timestamp = r.get_timestamp();
+            worker_stats_[lcore_id].num_latency_samples++;
+            double time_diff_us = stopwatch_.diff_in_us(now, timestamp);
+            worker_stats_[lcore_id].total_latency_in_us += static_cast<uint64_t>(time_diff_us);
           }
         }
         rx_tx_state.rx_pipe->Clear();
@@ -724,6 +729,11 @@ void DatagramClient<StaticConfig>::handle_response(ResponseHandler& rh) {
             worker_stats_[lcore_id].num_operations_succeeded++;
           else if (result == Result::kRejected)
             worker_stats_[lcore_id].num_operations_rejected++;
+
+          uint64_t timestamp = r.get_timestamp();
+          worker_stats_[lcore_id].num_latency_samples++;
+          double time_diff_us = stopwatch_.diff_in_us(now, timestamp);
+          worker_stats_[lcore_id].total_latency_in_us += static_cast<uint64_t>(time_diff_us);
         }
       }
 
@@ -896,12 +906,13 @@ DatagramClient<StaticConfig>::append_request(
 
   #ifdef USE_ENSO
   // No available remote endpoint.
-  if (prb->remote_eid_index == StaticConfig::kMaxEndpointsPerServer) {
+  if (prb->num_remote_eid_indices == 0) {
     if (StaticConfig::kVerbose) printf("no remote endpoint found\n");
     return kNullRD;
   }
 
-  uint16_t eindex = request_state.local_eid_index[prb->remote_eid_index];
+  uint16_t eindex = request_state.local_eid_index[
+    prb->current_remote_eid_index];
 
   // No available local endpoint.
   if (eindex == StaticConfig::kMaxEndpointsPerServer) {
@@ -910,7 +921,8 @@ DatagramClient<StaticConfig>::append_request(
   }
 
   auto& rx_tx_state = thread_state.rx_tx_states[eindex];
-  const ServerEndpointInfo& sei = s.endpoints[prb->remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[
+    prb->current_remote_eid_index];
 
   if (StaticConfig::kVerbose) {
     // printf("server_index: %" PRIu32 "\n", server_index);
@@ -923,8 +935,6 @@ DatagramClient<StaticConfig>::append_request(
   make_new_pending_request_batch(rx_tx_state, *prb);
   #endif // USE_ENSO
 
-  // auto& rx_tx_state = thread_state.rx_tx_states[prb->remote_eid_index];
-
   // Allocate an event id.
   RequestDescriptor rd = allocate_rd(thread_state, now, arg);
 
@@ -934,7 +944,7 @@ DatagramClient<StaticConfig>::append_request(
 
   // Append a request.
   prb->b.append_request(operation, Result::kSuccess, opaque, key_hash, key,
-                        key_length, value, value_length);
+                        key_length, value, value_length, now);
 
   if (prb->b.get_count() >= StaticConfig::kMaxRequestBatchSize) {
     if (StaticConfig::kVerbose)
@@ -1076,7 +1086,7 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   assert(prb.b.get_count() != 0);
 
   auto& s = servers_[server_index];
-  const ServerEndpointInfo& sei = s.endpoints[prb.remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[prb.current_remote_eid_index];
 
   if (rx_tx_state.pending_tx.count == 0)
     rx_tx_state.pending_tx.oldest_time = now;
@@ -1105,9 +1115,9 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
     printf("local endpoint %" PRIu32 ": pending_tx.count: %" PRIu16 "\n",
            rx_tx_state.eid, rx_tx_state.pending_tx.count);
 
-  if (prb.round_robin) {
-    prb.remote_eid_index++;
-    if (prb.remote_eid_index == s.endpoint_count) prb.remote_eid_index = 0;
+  prb.current_remote_eid_index++;
+  if (prb.current_remote_eid_index == prb.num_remote_eid_indices) {
+    prb.current_remote_eid_index = 0;
   }
 
   check_pending_tx_full(rx_tx_state);
@@ -1120,14 +1130,15 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   assert(prb.b.get_count() != 0);
 
   // No available remote endpoint.
-  if (prb.remote_eid_index == StaticConfig::kMaxEndpointsPerServer) {
+  if (prb.num_remote_eid_indices == 0) {
     if (StaticConfig::kVerbose) printf("no remote endpoint found\n");
     network_->release(prb.b.get_buffer());
     return;
   }
 
+  uint16_t remote_eid_index = prb.remote_eid_indices[prb.current_remote_eid_index];
   auto& request_state = thread_state.request_states[server_index];
-  uint16_t eindex = request_state.local_eid_index[prb.remote_eid_index];
+  uint16_t eindex = request_state.local_eid_index[remote_eid_index];
 
   // No available local endpoint.
   if (eindex == StaticConfig::kMaxEndpointsPerServer) {
@@ -1137,7 +1148,7 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
   }
 
   auto& s = servers_[server_index];
-  const ServerEndpointInfo& sei = s.endpoints[prb.remote_eid_index];
+  const ServerEndpointInfo& sei = s.endpoints[remote_eid_index];
 
   auto& rx_tx_state = thread_state.rx_tx_states[eindex];
 
@@ -1177,9 +1188,9 @@ void DatagramClient<StaticConfig>::flush_pending_request_batch(
     printf("local endpoint %" PRIu32 ": pending_tx.count: %" PRIu16 "\n",
            rx_tx_state.eid, rx_tx_state.pending_tx.count);
 
-  if (prb.round_robin) {
-    prb.remote_eid_index++;
-    if (prb.remote_eid_index == s.endpoint_count) prb.remote_eid_index = 0;
+  prb.current_remote_eid_index++;
+  if (prb.current_remote_eid_index == prb.num_remote_eid_indices) {
+    prb.current_remote_eid_index = 0;
   }
 
   check_pending_tx_full(rx_tx_state);
@@ -1302,6 +1313,8 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
   uint64_t total_operations_succeeded = 0;
   uint64_t total_operations_rejected = 0;
   uint64_t total_operations_timeout = 0;
+  uint64_t total_latency_samples = 0;
+  uint64_t total_latency_in_us = 0;
 
   uint64_t rx_bursts = 0;
   uint64_t rx_packets = 0;
@@ -1338,6 +1351,18 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
       uint64_t v = worker_stats_[lcore_id].num_operations_timeout;
       uint64_t& last_v = worker_stats_[lcore_id].last_num_operations_timeout;
       total_operations_timeout += v - last_v;
+      last_v = v;
+    }
+    {
+      uint64_t v = worker_stats_[lcore_id].num_latency_samples;
+      uint64_t& last_v = worker_stats_[lcore_id].last_num_latency_samples;
+      total_latency_samples += v - last_v;
+      last_v = v;
+    }
+    {
+      uint64_t v = worker_stats_[lcore_id].total_latency_in_us;
+      uint64_t& last_v = worker_stats_[lcore_id].last_total_latency_in_us;
+      total_latency_in_us += v - last_v;
       last_v = v;
     }
   }
@@ -1389,6 +1414,9 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
   double timeout_rate =
       static_cast<double>(total_operations_timeout) /
       static_cast<double>(std::max(total_operations_done, uint64_t(1)));
+  double latency_accept_rate = (
+      static_cast<double>(total_latency_samples) /
+      static_cast<double>(std::max(total_operations_done, uint64_t(1))));
 
   printf("tput=%7.3lf Mops",
          static_cast<double>(total_operations_done) / time_diff / 1000000.);
@@ -1405,6 +1433,10 @@ void DatagramClient<StaticConfig>::report_status(double time_diff) {
              static_cast<double>(std::max(tx_bursts, uint64_t(1))));
   printf(", TX_drop=%7.3lf Mpps",
          static_cast<double>(tx_dropped) / time_diff / 1000000.);
+  printf(", avg_latency=%5.2lf us (%5.2lf%% of total)",
+         static_cast<double>(total_latency_in_us) /
+         static_cast<double>(std::max(total_latency_samples, uint64_t(1))),
+         latency_accept_rate * 100);
   printf(", threads=%2" PRIu64 "/%2zu", total_alive,
          ::mica::util::lcore.lcore_count());
 

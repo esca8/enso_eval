@@ -98,7 +98,7 @@ linestyle = [
 prop_cycle = mpl.cycler(color=palette) + mpl.cycler(linestyle=linestyle)
 bar_fill = False
 
-talk = False  # Set to true to generate talk plots.
+talk = True  # Set to true to generate talk plots.
 
 style = {
     # Line styles.
@@ -589,9 +589,14 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     # set_fig_size = [width_third, height_third * 0.8]
     set_fig_size = [width * 0.8, height * 0.8]
 
+    if talk:
+        set_fig_size = [width, height]
+
     def set_ticks(_, ax):
         ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
-        ax.set_yticks([0, 50, 100, 150])
+        yticks = [0, 50, 100, 150]
+        ax.set_yticks(yticks)
+        ax.set_yticklabels(yticks)
 
     show_eth_line_on_legend = talk
 
@@ -615,6 +620,7 @@ def plot_rate_vs_cores_vs_pkt_sizes(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
     pkt_sizes = [64, 128, 256, 512, 1024, 1518]
+    pkt_sizes_str = [f"{x}" for x in pkt_sizes]
     nb_cores_list = [1, 2, 4, 8]
     fig_name = "rate_vs_cores_vs_pkt_sizes"
 
@@ -716,7 +722,7 @@ def plot_rate_vs_cores_vs_pkt_sizes(
         if nb_cores > 1:
             title += "s"  # Pluralize.
 
-        bar_subplot(ax, None, None, pkt_sizes, data)
+        bar_subplot(ax, None, None, pkt_sizes_str, data)
 
         ax.annotate(
             title,
@@ -727,7 +733,11 @@ def plot_rate_vs_cores_vs_pkt_sizes(
         )
 
         ax.set_ylim(0, 130)
-        ax.set_yticks([0, 25, 50, 75, 100])
+
+        yticks = [0, 25, 50, 75, 100]
+        ax.set_yticks(yticks)
+        if talk:
+            ax.set_yticklabels([f"{y}" for y in yticks])
 
     set_figsize = [width, height * 1]
 
@@ -833,7 +843,7 @@ def plot_forwarding_rate_vs_pkt_sizes(
             rate_medians.append(median)
             rate_errors.append(stddev)
 
-            print(config_name, pkt_size, median)
+            # print(config_name, pkt_size, median)
 
         if not valid_data:
             continue
@@ -858,7 +868,11 @@ def plot_forwarding_rate_vs_pkt_sizes(
 
     bar_subplot(ax, x_label, y_label, pkt_sizes, data)
 
-    ax.set_yticks([0, 25, 50, 75, 100])
+    yticks = [0, 25, 50, 75, 100]
+    ax.set_yticks(yticks)
+    if talk:
+        ax.set_yticklabels([f"{y}" for y in yticks])
+
     ax.legend(loc="lower right")
 
     fig.set_size_inches(width, height * 0.8)
@@ -926,9 +940,15 @@ def plot_maglev(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     set_figsize = [width_third, height_third]
     # set_figsize = [width, height]
 
+    if talk:
+        set_figsize = [width, height]
+
     def set_ticks(_, ax):
         ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
-        ax.set_yticks([0, 50, 100, 150])
+        yticks = [0, 50, 100, 150]
+        ax.set_yticks(yticks)
+        if talk:
+            ax.set_yticklabels([f"{y}" for y in yticks])
 
     __generic_plot_rate_vs_cores(
         data_dir,
@@ -1348,6 +1368,12 @@ def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     ax.legend(loc="lower right", ncol=3)
 
     set_fig_size = [width, height * 0.9]
+    yticks = [0, 20, 40, 60, 80]
+    ax.set_yticks(yticks)
+
+    if talk:
+        set_fig_size = [width * 1.2, height]
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     fig.set_size_inches(*set_fig_size)
     fig.tight_layout(pad=0.1)
@@ -1404,8 +1430,14 @@ def plot_rtt_vs_load_reactive_notif(
 
     plt.legend(bbox_to_anchor=(1, 1.05))
 
-    ax.set_xticks([0, 25, 50, 75, 100])
-    ax.set_yticks([0, 10, 20, 30, 40, 50])
+    xticks = [0, 25, 50, 75, 100]
+    yticks = [0, 10, 20, 30, 40, 50]
+
+    ax.set_xticks(xticks)
+    ax.set_yticks(yticks)
+    if talk:
+        ax.set_xticklabels([f"{x}" for x in xticks])
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     fig.tight_layout(pad=tight_layout_pad)
 
@@ -1474,8 +1506,14 @@ def plot_rtt_vs_load_pref_notif(
 
     plt.legend(bbox_to_anchor=(1, 1.05))
 
-    ax.set_xticks([0, 25, 50, 75, 100])
-    ax.set_yticks([0, 10, 20, 30, 40, 50])
+    xticks = [0, 25, 50, 75, 100]
+    yticks = [0, 10, 20, 30, 40, 50]
+
+    ax.set_xticks(xticks)
+    ax.set_yticks(yticks)
+    if talk:
+        ax.set_xticklabels([f"{x}" for x in xticks])
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     fig.tight_layout(pad=tight_layout_pad)
 
@@ -1594,7 +1632,10 @@ def plot_rate_vs_nb_pipes(data_dir: Path, dest_dir: Path, opts: dict) -> None:
 
     def set_ticks(_, ax):
         ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
-        ax.set_yticks([0, 50, 100, 150])
+        yticks = [0, 50, 100, 150]
+        ax.set_yticks(yticks)
+        if talk:
+            ax.set_yticklabels([f"{y}" for y in yticks])
 
         # for tick in ax.get_xticklabels():
         #     tick.set_rotation(45)
@@ -1672,6 +1713,15 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     my_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
     # my_figsize = [width_third, height_third]
 
+    if talk:
+        my_figsize = [width, height * 0.8]
+
+    def on_end(_, ax):
+        yticks = [0, 10, 20, 30, 40, 50]
+        ax.set_yticks(yticks)
+        if talk:
+            ax.set_yticklabels([f"{y}" for y in yticks])
+
     bar_plot(
         "Number of cores",
         y_label,
@@ -1684,7 +1734,7 @@ def plot_mica_throughput(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         # legend_kwargs=dict(
         #     loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
         # ),
-        on_end=lambda _, ax: ax.set_yticks([0, 10, 20, 30, 40, 50]),
+        on_end=on_end,
     )
 
 
@@ -1735,11 +1785,15 @@ def plot_mica_latency(
     fig, ax = plt.subplots()
 
     if len(cores) == 1:
-        # my_figsize = [doc.textwidth * inches_per_pt * 0.2, height_third]
-        my_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
-        fig.set_size_inches(*my_figsize)
+        # set_figsize = [doc.textwidth * inches_per_pt * 0.2, height_third]
+        set_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
     else:
-        fig.set_size_inches(*figsize_third)
+        set_figsize = figsize_third
+
+    if talk:
+        set_figsize = [width, height]
+
+    fig.set_size_inches(*set_figsize)
 
     for c, data in enso_by_cores.items():
         if len(cores) > 1:
@@ -1764,11 +1818,18 @@ def plot_mica_latency(
     ax.set_ylim(0, 85)
 
     if cores == [1]:
-        ax.set_xticks([0, 1, 2, 3, 4, 5, 6, 7])
+        xticks = [0, 1, 2, 3, 4, 5, 6, 7]
     else:
-        ax.set_xticks([0, 5, 10, 15, 20, 25, 30])
+        xticks = [0, 5, 10, 15, 20, 25, 30]
 
-    ax.set_yticks([0, 20, 40, 60, 80])
+    yticks = [0, 20, 40, 60, 80]
+
+    ax.set_xticks(xticks)
+    ax.set_yticks(yticks)
+
+    if talk:
+        ax.set_xticklabels([f"{x}" for x in xticks])
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     plt.legend(handlelength=1.5)
 
@@ -1860,11 +1921,17 @@ def plot_log_monitor(data_dir: Path, dest_dir: Path, opts: dict) -> None:
             tick.set_rotation_mode("anchor")
             tick.set_ha("right")
             # tick.set_fontsize(doc.tiny)
-            ax.set_yticks([0, 25, 50, 75, 100])
+            yticks = [0, 25, 50, 75, 100]
+            ax.set_yticks(yticks)
+            if talk:
+                ax.set_yticklabels([f"{y}" for y in yticks])
 
     set_figsize = [doc.textwidth * inches_per_pt * 0.24, height_third]
     # set_figsize = [doc.textwidth * inches_per_pt * 0.28, height_third]
     # set_figsize = figsize_third
+
+    if talk:
+        set_figsize = [width, height]
 
     bar_plot(
         "Target application log",
@@ -1918,7 +1985,11 @@ def plot_motivation_pcie_bw(
 
     ax.set_ylabel("PCIe BW (Gbps)")
 
-    ax.set_yticks([0, 20, 40, 60, 80])
+    yticks = [0, 20, 40, 60, 80]
+    ax.set_yticks(yticks)
+
+    if talk:
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     ax.tick_params(axis="both", length=0)
     ax.grid(visible=False, axis="x")
@@ -1961,7 +2032,11 @@ def plot_motivation_cache(data_dir: Path, dest_dir: Path, opts: dict) -> None:
 
     ax.set_ylabel(r"Miss ratio (\%)")
 
-    ax.set_yticks([0, 20, 40, 60])
+    yticks = [0, 20, 40, 60]
+    ax.set_yticks(yticks)
+
+    if talk:
+        ax.set_yticklabels([f"{y}" for y in yticks])
 
     ax.tick_params(axis="both", length=0)
     ax.grid(visible=False, axis="x")

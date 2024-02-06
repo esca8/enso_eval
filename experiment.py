@@ -320,7 +320,7 @@ class MultiCoreDut(Dut):
 
         for i in range(nb_cores):
             if self.core_clocks.get(i, None) != self.cpu_clock:
-                set_host_clock(self.host, self.cpu_clock, [i])
+                # set_host_clock(self.host, self.cpu_clock, [i])
                 self.core_clocks[i] = self.cpu_clock
                 wait_for_clock = True
 
@@ -381,8 +381,8 @@ class EnsoEchoDut(MultiCoreDut):
         if self.notif_per_pkt:
             self.nic.enable_desc_per_pkt()
 
-        self.apply_clock_to_cores(nb_cores)
-        self.apply_ddio_ways()
+        # self.apply_clock_to_cores(nb_cores)
+        # self.apply_ddio_ways()
 
         self.sw_instance = self.nic.host.run_command(
             f"{self.cmd} {nb_cores} {queues_per_core} {nb_cycles}",
@@ -429,7 +429,7 @@ class EnsoEchoDut(MultiCoreDut):
         self.sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
 
         # Set clocks back to maximum.
-        set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
+        # set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
 
         if self.notif_per_pkt:
             self.nic.disable_desc_per_pkt()
@@ -492,54 +492,7 @@ class EnsoMaglevDut(EnsoEchoDut):
         self.sw_instance.watch(stdout=self.verbose, stderr=self.verbose)
 
         # Set clocks back to maximum.
-        set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
-
-        self.sw_instance = None
-
-
-class EnsoForwardDut(EnsoEchoDut):
-    def __init__(
-        self,
-        nic: EnsoNic,
-        pcie_device_addr: str,
-        config: dict[str, Any],
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(nic, pcie_device_addr, config=config, **kwargs)
-
-        self.core_clocks = {}
-        self.sw_instance = None
-
-    def start(
-        self, nb_cores: int, queues_per_core: int = 4, nb_cycles: int = 0
-    ) -> None:
-        if self.sw_instance is not None:
-            raise RuntimeError("Program already running")
-
-        # Forwarding relies on hashing flows to cores.
-        self.nic.fallback_queues = queues_per_core * nb_cores
-
-        self.apply_clock_to_cores(nb_cores)
-
-        self.sw_instance = self.host.run_command(
-            f"{self.config['paths']['dut_enso_forward_cmd']} {nb_cores} "
-            f"{queues_per_core}",
-            pty=True,
-            print_command=self.log_file,
-        )
-
-        self.running_nb_cores = nb_cores
-        self.running_queues_per_core = queues_per_core
-
-    def stop(self) -> None:
-        if self.sw_instance is None:
-            return
-
-        self.sw_instance.send(b"\x03")  # Ctrl+C.
-        self.sw_instance.watch(stdout=self.verbose, stderr=self.verbose)
-
-        # Set clocks back to maximum.
-        set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
+        # set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
 
         self.sw_instance = None
 
@@ -626,7 +579,7 @@ class DpdkEchoDut(MultiCoreDut):
         self.sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
 
         # Set clocks back to maximum.
-        set_host_clock(self.host, 0, self.running_cores)
+        # set_host_clock(self.host, 0, self.running_cores)
 
         self.close_ssh_client()
 
@@ -800,8 +753,8 @@ class ThroughputExperiment(Experiment):
                 nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
                 self.pktgen.set_params(pkt_size, nb_src, nb_dst)
 
-            self.dut.set_cpu_clock(cpu_clock)
-            self.dut.set_ddio_ways(ddio_way)
+            # self.dut.set_cpu_clock(cpu_clock)
+            # self.dut.set_ddio_ways(ddio_way)
             self.dut.start(cores, q_per_core, cycles)
 
             throughput = self.dut.zero_loss_throughput(
@@ -1198,7 +1151,6 @@ async def load_pktgen(
             pktgen_nic,
             pcie_addr=pcie_addr,
             log_file=pktgen_log_file,
-            check_tx_rate=True,
         )
 
     console.log("[green]Done loading Pktgen NIC")
@@ -1296,25 +1248,6 @@ async def enso_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
             pktgen_args=dict(nb_src=1, nb_dst=16),
-        ),
-        ThroughputExperiment(
-            "Ensō Forwarding throughput vs. packet size",
-            iterations=iterations,
-            save_name=data_dir / Path("enso_forwarding_throughput.csv"),
-            dut=EnsoForwardDut(
-                dut_nic,
-                config["devices"]["enso_dut_pcie"],
-                config=config,
-                log_file=dut_log_file,
-            ),
-            pktgen=pktgen,
-            pkt_sizes=pkt_sizes,
-            nb_cores=[1],
-            queues_per_core=[2],
-            cpu_clocks=[max_clock],
-            nb_cycles=[0],
-            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-            precision=100_000_000,
         ),
         LatencyExperiment(
             "Ensō RTT vs. load",

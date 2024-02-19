@@ -34,6 +34,7 @@ from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
 from enso.ensogen import EnsoGen
+from enso.ensogen import EnsoGenSwitch
 from enso.enso_nic import EnsoNic
 
 from set_constants import set_constants
@@ -772,6 +773,122 @@ class ThroughputExperiment(Experiment):
         step_progress.update(task_id, visible=False)
 
 
+class ThroughputSwitchExperiment(Experiment):
+    def __init__(
+        self,
+        name: str,
+        iterations: int,
+        save_name: Path,
+        dut: MultiCoreDut,
+        pktgen: EnsoGenSwitch,
+        pkt_sizes: list[int],
+        nb_cores: list[int],
+        nb_pcaps: list[int],
+        queues_per_core: list[int],
+        cpu_clocks: list[int],
+        nb_cycles: list[int],
+        ddio_ways: list[int],
+        precision: int = 100_000_000,
+        pktgen_args: Optional[dict[str, int]] = None,
+    ) -> None:
+        super().__init__(name, iterations)
+        self.save_name = save_name
+        self.pktgen = pktgen
+        self.pkt_sizes = pkt_sizes
+        self.nb_cores = nb_cores
+        self.nb_pcaps = nb_pcaps;
+        self.queues_per_core = queues_per_core
+        self.cpu_clocks = cpu_clocks
+        self.nb_cycles = nb_cycles
+        self.ddio_ways = ddio_ways
+        self.precision = precision
+        self.pktgen_args = pktgen_args or {}
+        self.dut = dut
+
+        header = (
+            "pkt_size,nb_cores,queues_per_core,cpu_clock,nb_cycles,ddio_ways,"
+            "precision,throughput\n"
+        )
+
+        self.experiment_tracker = defaultdict(int)
+
+        # If file exists, continue where we left.
+        if self.save_name.exists():
+            with open(self.save_name) as f:
+                read_header = f.readline()
+                assert header == read_header
+                for row in f.readlines():
+                    end = row.rfind(",")
+                    self.experiment_tracker[row[:end]] += 1
+        else:
+            with open(self.save_name, "w") as f:
+                f.write(header)
+
+    def run(self, step_progress: Progress, current_iter: int) -> None:
+        experiments = list(
+            itertools.product(
+                self.pkt_sizes,
+                self.nb_cores,
+                self.queues_per_core,
+                self.cpu_clocks,
+                self.nb_cycles,
+                self.ddio_ways,
+                self.nb_pcaps,
+            )
+        )
+
+        task_id = step_progress.add_task(self.name, total=len(experiments))
+
+        for (
+            pkt_size,
+            cores,
+            q_per_core,
+            cpu_clock,
+            cycles,
+            ddio_way,
+            pcaps,
+        ) in experiments:
+            exp_str = (
+                f"{pkt_size},{cores},{q_per_core},{cpu_clock},{cycles},"
+                f"{ddio_way},{pcaps}"
+            )
+
+            exp_str_with_precision = f"{exp_str},{self.precision}"
+
+            if self.experiment_tracker[exp_str_with_precision] > current_iter:
+                console.log(f"[orange1]Skipping: {exp_str_with_precision}")
+                step_progress.update(task_id, advance=1)
+                continue
+
+            step_progress.update(task_id, description=f"({exp_str})")
+
+            if "pcap" in self.pktgen_args:
+                raise NotImplementedError
+            else:
+                pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
+                nb_src = self.pktgen_args.get("nb_src", 1)
+                nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
+                nb_pcaps = self.pktgen_args.get("nb_pcaps", pcaps)
+                self.pktgen.set_params(pkt_size, nb_src, nb_dst, nb_pcaps)
+
+            # self.dut.set_cpu_clock(cpu_clock)
+            # self.dut.set_ddio_ways(ddio_way)
+            self.dut.start(cores, q_per_core, cycles)
+
+            throughput = self.dut.zero_loss_throughput(
+                self.pktgen, pkt_size, precision=self.precision
+            )
+
+            self.dut.stop()
+            self.dut.wait_stop()
+
+            with open(self.save_name, "a") as f:
+                f.write(f"{exp_str_with_precision},{throughput}\n")
+
+            step_progress.update(task_id, advance=1)
+
+        step_progress.update(task_id, visible=False)
+
 class LatencyExperiment(Experiment):
     def __init__(
         self,
@@ -865,7 +982,7 @@ class LatencyExperiment(Experiment):
                 self.dut.set_cpu_clock(cpu_clock)
                 self.dut.start(cores, q_per_core)
                 self.dut.wait_ready()
-
+ 
                 pps = load / ((pkt_size + 20) * 8)
                 nb_pkts = int(pps * self.target_duration)
 
@@ -1156,6 +1273,33 @@ async def load_pktgen(
     console.log("[green]Done loading Pktgen NIC")
     return pktgen
 
+async def load_pktgen_switch(
+    pktgen_log_file: TextIO,
+    load_bitstream: bool,
+    skip_config: bool,
+    fpga_id: str,
+    pcie_addr: str,
+    config: dict[str, Any],
+) -> EnsoGenSwitch:
+    with console.status("Loading PktgenSwitch NIC"):
+        pktgen_nic = EnsoNic(
+            fpga_id,
+            config["paths"]["pktgen_enso_path"],
+            host_name=config["hosts"]["pktgen"],
+            verbose=False,
+            log_file=pktgen_log_file,
+            load_bitstream=load_bitstream,
+            skip_config=skip_config,
+        )
+
+        pktgen = EnsoGenSwitch(
+            pktgen_nic,
+            pcie_addr=pcie_addr,
+            log_file=pktgen_log_file,
+        )
+
+    console.log("[green]Done loading Pktgen NIC")
+    return pktgen
 
 async def run_setup(dut_log_file: TextIO, config: dict[str, Any]) -> None:
     with console.status("Running setup"):

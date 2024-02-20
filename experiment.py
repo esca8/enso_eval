@@ -236,7 +236,7 @@ class Dut:
 
     def zero_loss_throughput(
         self,
-        pktgen: EnsoGen,
+        pktgen: EnsoGenSwitch,
         pkt_size: int,
         max_throughput: int = 100_000_000_000,
         precision: int = 100_000_000,
@@ -494,6 +494,13 @@ class HermesEchoDut(MultiCoreDut):
             f"{self.shinkansen_cmd} {shinkansen_core} --nb-cores {nb_cores}",
             pty=True,
             print_command=self.log_file,
+        )
+        
+        self.sk_instance.watch(
+            keyboard_int=self.stop,
+            stdout=True,
+            stderr=True,
+            stop_pattern="Starting Enso control plane",
         )
         
         print("ran shinkansen")
@@ -911,11 +918,12 @@ class ThroughputSwitchExperiment(Experiment):
         iterations: int,
         save_name: Path,
         dut: HermesEchoDut,
-        pktgen: EnsoGen,
+        pktgen: EnsoGenSwitch,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_pcaps: list[int],
         nb_uthreads: list[int],
+        window_sizes: list[int],
         queues_per_uthread: list[int],
         cpu_clocks: list[int],
         nb_cycles: list[int],
@@ -930,6 +938,7 @@ class ThroughputSwitchExperiment(Experiment):
         self.nb_cores = nb_cores
         self.nb_pcaps = nb_pcaps
         self.nb_uthreads = nb_uthreads
+        self.window_sizes = window_sizes
         self.queues_per_uthread = queues_per_uthread
         self.cpu_clocks = cpu_clocks
         self.nb_cycles = nb_cycles
@@ -967,6 +976,7 @@ class ThroughputSwitchExperiment(Experiment):
                 self.nb_cycles,
                 self.ddio_ways,
                 self.nb_pcaps,
+                self.window_sizes,
                 self.nb_uthreads
             )
         )
@@ -981,6 +991,7 @@ class ThroughputSwitchExperiment(Experiment):
             cycles,
             ddio_way,
             pcaps,
+            window_size,
             uthreads
         ) in experiments:
             exp_str = (
@@ -995,23 +1006,21 @@ class ThroughputSwitchExperiment(Experiment):
                 console.log(f"[orange1]Skipping: {exp_str_with_precision}")
                 step_progress.update(task_id, advance=1)
                 continue
-
+                
             step_progress.update(task_id, description=f"({exp_str})")
-
+            
             if "pcap" in self.pktgen_args:
                 raise NotImplementedError
             else:
                 pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
                 nb_src = self.pktgen_args.get("nb_src", 1)
                 nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * cores)
-                self.pktgen.set_params(pkt_size, nb_src, nb_dst)
+                self.pktgen.set_params(pkt_size, nb_src, nb_dst, pcaps, window_size)
             
-            print("starting dut")
             # self.dut.set_cpu_clock(cpu_clock)
             # self.dut.set_ddio_ways(ddio_way)
             self.dut.start(cores, uthreads, cores, q_per_uthread, cycles)
 
-            print("started dut")
             throughput = self.dut.zero_loss_throughput(
                 self.pktgen, pkt_size, precision=self.precision
             )
@@ -1719,7 +1728,7 @@ async def hermes_experiments(
         load_dut_nic(dut_log_file, load_bitstream, skip_config, config)
     )
     load_pktgen_task = asyncio.create_task(
-        load_pktgen(
+        load_pktgen_switch(
             pktgen_log_file,
             load_bitstream,
             skip_config,
@@ -1752,6 +1761,7 @@ async def hermes_experiments(
             nb_cores=[1],
             nb_pcaps=[1],
             nb_uthreads=[1],
+            window_sizes=[0],
             queues_per_uthread=[2],
             cpu_clocks=[max_clock],
             nb_cycles=[0],

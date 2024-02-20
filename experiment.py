@@ -33,8 +33,7 @@ from netexp.helpers import (
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
-from enso.ensogen import EnsoGen
-from enso.ensogen import EnsoGenSwitch
+from enso.ensogen import EnsoGen, EnsoGenSwitch
 from enso.enso_nic import EnsoNic
 
 from set_constants import set_constants
@@ -417,7 +416,6 @@ class EnsoEchoDut(MultiCoreDut):
             stderr=self.log_file,
             stop_pattern="Mbps",
         )
-
         # If a sw instance already finished, something wrong happened.
         if self.sw_instance.exit_status_ready():
             raise RuntimeError("Program terminated before experiment")
@@ -447,6 +445,139 @@ class EnsoEchoDut(MultiCoreDut):
     def get_hostname(self) -> str:
         return self.nic.host_name
 
+class HermesEchoDut(MultiCoreDut):
+    def __init__(
+        self,
+        nic: EnsoNic,
+        pcie_device_addr: str,
+        config: dict[str, Any],
+        notif_per_pkt: bool = False,
+        cpu_clock: int = 0,
+        many_dsc_queues: bool = False,
+        verbose: bool = False,
+        cmd: Optional[str] = None,
+        **kwargs: Any, 
+    ) -> None:
+        super().__init__(cpu_clock, pcie_device_addr, config=config, **kwargs)
+
+        self.nic = nic
+        self.notif_per_pkt = notif_per_pkt
+        self.many_dsc_queues = many_dsc_queues
+        self.verbose = verbose
+        self.sw_instance = None
+
+        if cmd is None:
+            cmd = config["paths"]["dut_fastscheduler_echo_cmd"]
+        self.cmd = cmd
+        
+        self.shinkansen_cmd = config["paths"]["dut_shinkansen_echo_cmd"]
+
+    def start(
+        self, nb_cores: int, nb_uthreads:int, shinkansen_core: int, queues_per_uthread: int = 2,
+         nb_cycles: int = 0, application_id: int = 0, starting_core: int = 0
+    ) -> None:
+        if self.sw_instance is not None:
+            raise RuntimeError("Program already running")
+
+        if self.notif_per_pkt:
+            self.nic.enable_desc_per_pkt()
+
+        # self.apply_clock_to_cores(nb_cores)
+        # self.apply_ddio_ways()
+        
+        echo_cmd = f"{self.cmd} {starting_core} {nb_cores} {nb_uthreads} {queues_per_uthread} {nb_cycles} {application_id}"
+        shinkansen_cmd = f"{self.shinkansen_cmd} {shinkansen_core} --nb-cores {nb_cores}"
+        print("running echo: ", echo_cmd)
+        print("running shinkansen: ", shinkansen_cmd)
+        
+        self.sk_instance = self.nic.host.run_command(
+            f"{self.shinkansen_cmd} {shinkansen_core} --nb-cores {nb_cores}",
+            pty=True,
+            print_command=self.log_file,
+        )
+        
+        print("ran shinkansen")
+        
+        self.sw_instance = self.nic.host.run_command(
+            f"{self.cmd} {starting_core} {nb_cores} {nb_uthreads} "
+            f"{queues_per_uthread} {nb_cycles} {application_id}",
+            pty=True,
+            print_command=self.log_file,
+        )
+        
+        print("ran echo")
+        
+
+        self.running_starting_core = starting_core
+        self.running_nb_cores = nb_cores
+        self.running_nb_uthreads = nb_uthreads
+        self.running_queues_per_uthread = queues_per_uthread
+        self.running_nb_cycles = nb_cycles
+        self.running_application_id = application_id
+        self.running_shinkansen_core = shinkansen_core
+
+    def restart(self) -> None:
+        if self.sw_instance is None:
+            raise RuntimeError("DUT not running")
+        self.stop()
+        self.wait_stop()
+        self.start(
+            self.running_nb_cores,
+            self.running_nb_uthreads,
+            self.running_shinkansen_core,
+            self.running_queues_per_uthread,
+            self.running_nb_cycles,
+            self.running_application_id,
+            self.running_starting_core
+        )
+        self.wait_ready()
+
+    def wait_ready(self) -> None:
+        print("in wait ready")
+        if self.sw_instance is None or self.sk_instance is None:
+            raise RuntimeError("Program did not start")
+
+        self.sw_instance.watch(
+            keyboard_int=self.stop,
+            stdout=True,
+            stderr=True,
+            stop_pattern="Mbps",
+        )
+        
+        print("done watching")
+
+        # If a sw instance already finished, something wrong happened.
+        if self.sw_instance.exit_status_ready():
+            raise RuntimeError("Program terminated before experiment")
+
+    def stop(self) -> None:
+        if self.sw_instance is None:
+            return
+
+        self.sw_instance.send(b"\x03")  # Ctrl+C.
+        self.sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
+        
+        self.sk_instance.send(b"\x03")  # Ctrl+C.
+        self.sk_instance.watch(stdout=self.log_file, stderr=self.log_file)
+        
+        # Set clocks back to maximum.
+        # set_host_clock(self.host, 0, list(range(self.running_nb_cores)))
+
+        if self.notif_per_pkt:
+            self.nic.disable_desc_per_pkt()
+
+        self.sw_instance = None
+        self.sk_instance = None
+
+    def wait_stop(self) -> None:
+        pass
+
+    @property
+    def host(self) -> Union[LocalHost, RemoteHost]:
+        return self.nic.host
+
+    def get_hostname(self) -> str:
+        return self.nic.host_name
 
 class EnsoMaglevDut(EnsoEchoDut):
     def __init__(
@@ -779,12 +910,13 @@ class ThroughputSwitchExperiment(Experiment):
         name: str,
         iterations: int,
         save_name: Path,
-        dut: MultiCoreDut,
-        pktgen: EnsoGenSwitch,
+        dut: HermesEchoDut,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_pcaps: list[int],
-        queues_per_core: list[int],
+        nb_uthreads: list[int],
+        queues_per_uthread: list[int],
         cpu_clocks: list[int],
         nb_cycles: list[int],
         ddio_ways: list[int],
@@ -796,8 +928,9 @@ class ThroughputSwitchExperiment(Experiment):
         self.pktgen = pktgen
         self.pkt_sizes = pkt_sizes
         self.nb_cores = nb_cores
-        self.nb_pcaps = nb_pcaps;
-        self.queues_per_core = queues_per_core
+        self.nb_pcaps = nb_pcaps
+        self.nb_uthreads = nb_uthreads
+        self.queues_per_uthread = queues_per_uthread
         self.cpu_clocks = cpu_clocks
         self.nb_cycles = nb_cycles
         self.ddio_ways = ddio_ways
@@ -806,7 +939,7 @@ class ThroughputSwitchExperiment(Experiment):
         self.dut = dut
 
         header = (
-            "pkt_size,nb_cores,queues_per_core,cpu_clock,nb_cycles,ddio_ways,"
+            "pkt_size,nb_cores,nb_uthreads,queues_per_core,cpu_clock,nb_cycles,ddio_ways,"
             "precision,throughput\n"
         )
 
@@ -829,11 +962,12 @@ class ThroughputSwitchExperiment(Experiment):
             itertools.product(
                 self.pkt_sizes,
                 self.nb_cores,
-                self.queues_per_core,
+                self.queues_per_uthread,
                 self.cpu_clocks,
                 self.nb_cycles,
                 self.ddio_ways,
                 self.nb_pcaps,
+                self.nb_uthreads
             )
         )
 
@@ -842,16 +976,18 @@ class ThroughputSwitchExperiment(Experiment):
         for (
             pkt_size,
             cores,
-            q_per_core,
+            q_per_uthread,
             cpu_clock,
             cycles,
             ddio_way,
             pcaps,
+            uthreads
         ) in experiments:
             exp_str = (
-                f"{pkt_size},{cores},{q_per_core},{cpu_clock},{cycles},"
+                f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},{cycles},"
                 f"{ddio_way},{pcaps}"
             )
+            print(exp_str)
 
             exp_str_with_precision = f"{exp_str},{self.precision}"
 
@@ -867,14 +1003,15 @@ class ThroughputSwitchExperiment(Experiment):
             else:
                 pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
                 nb_src = self.pktgen_args.get("nb_src", 1)
-                nb_dst = self.pktgen_args.get("nb_dst", q_per_core * cores)
-                nb_pcaps = self.pktgen_args.get("nb_pcaps", pcaps)
-                self.pktgen.set_params(pkt_size, nb_src, nb_dst, nb_pcaps)
-
+                nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * cores)
+                self.pktgen.set_params(pkt_size, nb_src, nb_dst)
+            
+            print("starting dut")
             # self.dut.set_cpu_clock(cpu_clock)
             # self.dut.set_ddio_ways(ddio_way)
-            self.dut.start(cores, q_per_core, cycles)
+            self.dut.start(cores, uthreads, cores, q_per_uthread, cycles)
 
+            print("started dut")
             throughput = self.dut.zero_loss_throughput(
                 self.pktgen, pkt_size, precision=self.precision
             )
@@ -1568,6 +1705,63 @@ async def enso_experiments(
     return experiments
 
 
+async def hermes_experiments(
+    data_dir: Path,
+    load_bitstream: bool,
+    iterations: int,
+    dut_log_file: TextIO,
+    pktgen_log_file: TextIO,
+    config: dict[str, Any],
+) -> list[Experiment]:
+    skip_config = not load_bitstream
+
+    load_dut_nic_task = asyncio.create_task(
+        load_dut_nic(dut_log_file, load_bitstream, skip_config, config)
+    )
+    load_pktgen_task = asyncio.create_task(
+        load_pktgen(
+            pktgen_log_file,
+            load_bitstream,
+            skip_config,
+            config["devices"]["enso_pktgen_fpga_id"],
+            config["devices"]["enso_pktgen_pcie"],
+            config,
+        )
+    )
+
+    dut_nic = await load_dut_nic_task
+
+    run_setup_task = asyncio.create_task(run_setup(dut_log_file, config))
+
+    pktgen = await load_pktgen_task
+    await run_setup_task
+
+    experiments: list[Experiment] = [
+        ThroughputSwitchExperiment(
+            "Hermes throughput vs. ensō pipes (1 core)",
+            iterations=iterations,
+            save_name=data_dir / Path("hermes_throughput.csv"),
+            dut=HermesEchoDut(
+                dut_nic,
+                config["devices"]["enso_dut_pcie"],
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1],
+            nb_pcaps=[1],
+            nb_uthreads=[1],
+            queues_per_uthread=[2],
+            cpu_clocks=[max_clock],
+            nb_cycles=[0],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            precision=100_000_000,
+        ),
+    ]
+
+    return experiments
+
 async def dpdk_experiments(
     data_dir: Path,
     load_bitstream: bool,
@@ -1725,6 +1919,14 @@ async def set_remote_repos(
     help="Run experiments for DPDK instead of Ensō.",
 )
 @click.option(
+    "--hermes/--no-hermes",
+    "-h",
+    default=False,
+    show_default=True,
+    help="Run experiments for Hermes instead of Ensō.",
+)
+
+@click.option(
     "--filter",
     "-f",
     multiple=True,
@@ -1763,6 +1965,7 @@ def main(
     data_dir,
     load_bitstream,
     dpdk,
+    hermes,
     filter,
     iters,
     config_file,
@@ -1799,7 +2002,20 @@ def main(
                 config,
             )
         )
+    elif hermes:
+        print("hermes experiment")
+        experiments = asyncio.run(
+            hermes_experiments(
+                data_dir,
+                load_bitstream,
+                iters,
+                dut_log_file,
+                pktgen_log_file,
+                config,
+            )
+        )
     else:
+        print("enso experiments")
         experiments = asyncio.run(
             enso_experiments(
                 data_dir,

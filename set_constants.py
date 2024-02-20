@@ -39,19 +39,33 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
         print(f"export PKTGEN_ENSO_PATH={PKTGEN_ENSO_PATH}")
 
     DUT_ENSO_EVAL_PATH = config["paths"]["dut_path"]
-    DUT_ENSO_PATH = f"{DUT_ENSO_EVAL_PATH}/enso"
-    config["paths"]["dut_enso_path"] = DUT_ENSO_PATH
-
+        
     if len(DUT_ENSO_EVAL_PATH) == 0:
         raise RuntimeError(f"Must define paths.dut_path in {config_file}")
+    
+    DUT_ENSO_PATH = f"{DUT_ENSO_EVAL_PATH}/enso"
+    config["paths"]["dut_enso_path"] = DUT_ENSO_PATH
+    
+    DUT_FASTSCHEDULER_PATH = f"{DUT_ENSO_EVAL_PATH}/fastscheduler"
+    config["paths"]["dut_fastscheduler_path"] = DUT_FASTSCHEDULER_PATH
+    
+    DUT_SHINKANSEN_PATH = f"{DUT_ENSO_EVAL_PATH}/shinkansen_sw"
+    config["paths"]["dut_shinkansen_path"] = DUT_SHINKANSEN_PATH
 
     if print_shell_vars:
         print(f"export DUT_ENSO_EVAL_PATH={DUT_ENSO_EVAL_PATH}")
         print(f"export DUT_ENSO_PATH={DUT_ENSO_PATH}")
+        print(f"export DUT_FASTSCHEDULER_PATH={DUT_FASTSCHEDULER_PATH}")
 
     RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     config["paths"]["dut_enso_echo_cmd"] = RUN_ENSO_ECHO_CMD
 
+    RUN_FASTSCHEDULER_ECHO_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/echo"
+    config["paths"]["dut_fastscheduler_echo_cmd"] = RUN_FASTSCHEDULER_ECHO_CMD
+
+    RUN_SHINKANSEN_ECHO_CMD = f"sudo {DUT_SHINKANSEN_PATH}/build/dataplane/src/shinkansen_sw"
+    config["paths"]["dut_shinkansen_echo_cmd"] = RUN_SHINKANSEN_ECHO_CMD
+    
     RUN_ENSO_FORWARD_CMD = (
         f"sudo {DUT_ENSO_PATH}/build/software/examples/l2_forward"
     )

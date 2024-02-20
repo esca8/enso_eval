@@ -151,7 +151,7 @@ if talk:
             "pgf.texsystem": "xelatex",
             "pgf.preamble": """
             \\usepackage{fontspec}
-            \\setsansfont{Montserrat}
+            \\setsansfont{Arial}
         """,
         }
     )

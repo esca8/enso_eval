@@ -513,8 +513,7 @@ class HermesEchoDut(MultiCoreDut):
         )
         
         print("ran echo")
-        
-
+    
         self.running_starting_core = starting_core
         self.running_nb_cores = nb_cores
         self.running_nb_uthreads = nb_uthreads
@@ -540,7 +539,6 @@ class HermesEchoDut(MultiCoreDut):
         self.wait_ready()
 
     def wait_ready(self) -> None:
-        print("in wait ready")
         if self.sw_instance is None or self.sk_instance is None:
             raise RuntimeError("Program did not start")
 
@@ -548,11 +546,9 @@ class HermesEchoDut(MultiCoreDut):
             keyboard_int=self.stop,
             stdout=True,
             stderr=True,
-            stop_pattern="Mbps",
+            stop_pattern="All uthreads activated!",
         )
-        
-        print("done watching")
-
+    
         # If a sw instance already finished, something wrong happened.
         if self.sw_instance.exit_status_ready():
             raise RuntimeError("Program terminated before experiment")
@@ -921,7 +917,6 @@ class ThroughputSwitchExperiment(Experiment):
         pktgen: EnsoGenSwitch,
         pkt_sizes: list[int],
         nb_cores: list[int],
-        nb_pcaps: list[int],
         nb_uthreads: list[int],
         window_sizes: list[int],
         queues_per_uthread: list[int],
@@ -936,7 +931,6 @@ class ThroughputSwitchExperiment(Experiment):
         self.pktgen = pktgen
         self.pkt_sizes = pkt_sizes
         self.nb_cores = nb_cores
-        self.nb_pcaps = nb_pcaps
         self.nb_uthreads = nb_uthreads
         self.window_sizes = window_sizes
         self.queues_per_uthread = queues_per_uthread
@@ -975,7 +969,6 @@ class ThroughputSwitchExperiment(Experiment):
                 self.cpu_clocks,
                 self.nb_cycles,
                 self.ddio_ways,
-                self.nb_pcaps,
                 self.window_sizes,
                 self.nb_uthreads
             )
@@ -990,13 +983,12 @@ class ThroughputSwitchExperiment(Experiment):
             cpu_clock,
             cycles,
             ddio_way,
-            pcaps,
             window_size,
             uthreads
         ) in experiments:
             exp_str = (
                 f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},{cycles},"
-                f"{ddio_way},{pcaps}"
+                f"{ddio_way},{window_size},{uthreads}"
             )
             print(exp_str)
 
@@ -1014,8 +1006,8 @@ class ThroughputSwitchExperiment(Experiment):
             else:
                 pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
                 nb_src = self.pktgen_args.get("nb_src", 1)
-                nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * cores)
-                self.pktgen.set_params(pkt_size, nb_src, nb_dst, pcaps, window_size)
+                nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread)
+                self.pktgen.set_params(pkt_size, nb_src, nb_dst, uthreads, window_size)
             
             # self.dut.set_cpu_clock(cpu_clock)
             # self.dut.set_ddio_ways(ddio_way)
@@ -1747,7 +1739,7 @@ async def hermes_experiments(
 
     experiments: list[Experiment] = [
         ThroughputSwitchExperiment(
-            "Hermes throughput vs. ensō pipes (1 core)",
+            "Hermes throughput vs. nb. uthreads (1 core)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
             dut=HermesEchoDut(
@@ -1759,10 +1751,30 @@ async def hermes_experiments(
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[1],
-            nb_pcaps=[1],
-            nb_uthreads=[1],
-            window_sizes=[0],
-            queues_per_uthread=[2],
+            nb_uthreads=[1, 2, 3, 4, 5, 6, 7, 8],
+            window_sizes=[1],
+            queues_per_uthread=[1],
+            cpu_clocks=[max_clock],
+            nb_cycles=[0],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            precision=100_000_000,
+        ),
+        ThroughputSwitchExperiment(
+            "Hermes throughput vs. window size (1 core)",
+            iterations=iterations,
+            save_name=data_dir / Path("hermes_throughput.csv"),
+            dut=HermesEchoDut(
+                dut_nic,
+                config["devices"]["enso_dut_pcie"],
+                config=config,
+                log_file=dut_log_file,
+            ),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[1],
+            nb_uthreads=[8],
+            window_sizes=[1, 100, 10000, 1000000, 10000000, 100000000, 1000000000, 10000000000],
+            queues_per_uthread=[1],
             cpu_clocks=[max_clock],
             nb_cycles=[0],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],

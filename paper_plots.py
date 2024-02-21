@@ -616,6 +616,56 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path, opts: dict) -> None:
     )
 
 
+def plot_rate_vs_uthreads(data_dir: Path, dest_dir: Path, opts: dict) -> None:
+    configs = {
+        "enso": (SYSTEM_NAME, f"{FILE_SUFFIX}_throughput.csv"),
+        "e810": (E810_NAME, "dpdk_e810_throughput.csv"),
+    }
+
+    data_filter = {
+        "enso": {
+            "pkt_size": "64",
+            "queues_per_core": "2",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+        },
+        "e810": {
+            "pkt_size": "64",
+            "queues_per_core": "1",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+        },
+    }
+
+    # set_fig_size = [width_third, height_third * 0.8]
+    set_fig_size = [width * 0.8, height * 0.8]
+
+    if talk:
+        set_fig_size = [width, height]
+
+    def set_ticks(_, ax):
+        ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
+        yticks = [0, 50, 100, 150]
+        ax.set_yticks(yticks)
+        ax.set_yticklabels(yticks)
+
+    show_eth_line_on_legend = talk
+
+    __generic_plot_rate_vs_cores(
+        data_dir,
+        dest_dir,
+        configs,
+        data_filter,
+        "rate_vs_cores",
+        set_figsize=set_fig_size,
+        legend_kwargs={"loc": "lower right", "ncol": 3},
+        opts=opts,
+        use_rates=True,
+        use_throughput=False,
+        show_eth_line_on_legend=show_eth_line_on_legend,
+        on_end=set_ticks,
+    )
+
 def plot_rate_vs_cores_vs_pkt_sizes(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:

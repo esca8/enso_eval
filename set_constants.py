@@ -59,9 +59,24 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
 
     RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     config["paths"]["dut_enso_echo_cmd"] = RUN_ENSO_ECHO_CMD
+    
+    RUN_FASTSCHEDULER_BATCH_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/batch_work"
+    config["paths"]["dut_fastscheduler_batch_cmd"] = RUN_FASTSCHEDULER_BATCH_CMD
 
     RUN_FASTSCHEDULER_ECHO_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/echo"
     config["paths"]["dut_fastscheduler_echo_cmd"] = RUN_FASTSCHEDULER_ECHO_CMD
+    
+    RUN_FASTSCHEDULER_CONSTANT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/constant"
+    config["paths"]["dut_fastscheduler_constant_cmd"] = RUN_FASTSCHEDULER_CONSTANT_CMD
+    
+    RUN_FASTSCHEDULER_CONSTANT_EVENT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/constant_event"
+    config["paths"]["dut_fastscheduler_constant_event_cmd"] = RUN_FASTSCHEDULER_CONSTANT_EVENT_CMD
+    
+    RUN_FASTSCHEDULER_EXPONENTIAL_EVENT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/exponential_event"
+    config["paths"]["dut_fastscheduler_exponential_event_cmd"] = RUN_FASTSCHEDULER_EXPONENTIAL_EVENT_CMD
+    
+    RUN_FASTSCHEDULER_ECHO_PREFETCH_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/echo_prefetch"
+    config["paths"]["dut_fastscheduler_echo_prefetch_cmd"] = RUN_FASTSCHEDULER_ECHO_PREFETCH_CMD
 
     RUN_SHINKANSEN_ECHO_CMD = f"sudo {DUT_SHINKANSEN_PATH}/build/dataplane/src/shinkansen_sw"
     config["paths"]["dut_shinkansen_echo_cmd"] = RUN_SHINKANSEN_ECHO_CMD

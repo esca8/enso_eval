@@ -65,6 +65,9 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
 
     RUN_FASTSCHEDULER_ECHO_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/echo"
     config["paths"]["dut_fastscheduler_echo_cmd"] = RUN_FASTSCHEDULER_ECHO_CMD
+
+    RUN_MPSTAT_CMD = "taskset -c 15 mpstat 1 -N ALL -P ALL 2>&1 | taskset -c 15 ts %s > mpstat.log"
+    config["paths"]["dut_mpstat_cmd"] = RUN_MPSTAT_CMD
     
     RUN_FASTSCHEDULER_CONSTANT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/constant"
     config["paths"]["dut_fastscheduler_constant_cmd"] = RUN_FASTSCHEDULER_CONSTANT_CMD
@@ -72,8 +75,14 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
     RUN_FASTSCHEDULER_CONSTANT_EVENT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/constant_event"
     config["paths"]["dut_fastscheduler_constant_event_cmd"] = RUN_FASTSCHEDULER_CONSTANT_EVENT_CMD
     
+    RUN_FASTSCHEDULER_SMALL_CONSTANT_EVENT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/small_constant_event"
+    config["paths"]["dut_fastscheduler_small_constant_event_cmd"] = RUN_FASTSCHEDULER_SMALL_CONSTANT_EVENT_CMD
+    
     RUN_FASTSCHEDULER_EXPONENTIAL_EVENT_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/exponential_event"
     config["paths"]["dut_fastscheduler_exponential_event_cmd"] = RUN_FASTSCHEDULER_EXPONENTIAL_EVENT_CMD
+    
+    RUN_FASTSCHEDULER_CONSTANT_EVENT_PER_PACKET_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/constant_event_per_packet"
+    config["paths"]["dut_fastscheduler_constant_event_per_packet_cmd"] = RUN_FASTSCHEDULER_CONSTANT_EVENT_PER_PACKET_CMD
     
     RUN_FASTSCHEDULER_ECHO_PREFETCH_CMD = f"sudo {DUT_FASTSCHEDULER_PATH}/build/examples/echo_prefetch"
     config["paths"]["dut_fastscheduler_echo_prefetch_cmd"] = RUN_FASTSCHEDULER_ECHO_PREFETCH_CMD

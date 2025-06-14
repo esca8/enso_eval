@@ -482,12 +482,12 @@ class HermesEchoDut(MultiCoreDut):
         self.sw_instances = []
 
         if cmd is None:
-            cmd = config["paths"]["dut_fastscheduler_echo_cmd"]
+            cmd = config["paths"]["dut_hermes_echo_event_cmd"]
         self.cmd = cmd
         
         self.batch_work = batch_work
         if batch_work:
-            self.batch_cmd = config["paths"]["dut_fastscheduler_batch_cmd"]
+            self.batch_cmd = config["paths"]["dut_hermes_batch_cmd"]
         
         self.mpstat = mpstat
         if mpstat:
@@ -497,7 +497,7 @@ class HermesEchoDut(MultiCoreDut):
 
     def start(
         self, nb_cores: int, nb_uthreads:int, nb_apps:int, queues_per_uthread: int = 2,
-         nb_cycles: int = 0, application_id: int = 0, starting_core: int = 0
+         application_id: int = 0, starting_core: int = 0
     ) -> None:
         if len(self.sw_instances)>0:
             raise RuntimeError("Program already running")
@@ -525,7 +525,7 @@ class HermesEchoDut(MultiCoreDut):
         print("ran shinkansen")
             
         for i in range(nb_apps):
-            echo_cmd = f"{self.cmd} {starting_core} {nb_cores} {nb_uthreads} {queues_per_uthread} {nb_cycles / 3095} {i}"
+            echo_cmd = f"{self.cmd} {nb_cores} {nb_uthreads} {queues_per_uthread} {i}"
             print("running echo: ", echo_cmd)
             sw_instance = self.nic.host.run_command(
                 echo_cmd,
@@ -575,7 +575,6 @@ class HermesEchoDut(MultiCoreDut):
         self.running_nb_cores = nb_cores
         self.running_nb_uthreads = nb_uthreads
         self.running_queues_per_uthread = queues_per_uthread
-        self.running_nb_cycles = nb_cycles
         self.running_application_id = application_id
 
     def restart(self) -> None:
@@ -587,7 +586,6 @@ class HermesEchoDut(MultiCoreDut):
             self.running_nb_cores,
             self.running_nb_uthreads,
             self.running_queues_per_uthread,
-            self.running_nb_cycles,
             self.running_application_id,
             self.running_starting_core
         )
@@ -962,7 +960,7 @@ class ThroughputExperiment(Experiment):
         step_progress.update(task_id, visible=False)
 
 
-class ThroughputSwitchExperiment(Experiment):
+class HermesThroughputExperiment(Experiment):
     def __init__(
         self,
         name: str,
@@ -1246,7 +1244,7 @@ class LatencyExperiment(Experiment):
         step_progress.update(task_id, visible=False)
 
 
-class LatencySwitchExperiment(Experiment):
+class HermesLatencyExperiment(Experiment):
     def __init__(
         self,
         name: str,
@@ -1263,11 +1261,11 @@ class LatencySwitchExperiment(Experiment):
         cpu_clocks: list[int],
         ddio_ways: list[int],
         throughput_loads: list[int],
-        nb_cycles: list[int] = [0],
         target_duration: int = 5,
         always_save: bool = False,
         per_app: bool = False,
         pktgen_args: Optional[dict[str, int]] = None,
+        distribution: str = "",
     ) -> None:
         super().__init__(name, iterations)
         self.base_save_name = base_save_name
@@ -1276,7 +1274,6 @@ class LatencySwitchExperiment(Experiment):
         self.nb_cores = nb_cores
         self.nb_uthreads = nb_uthreads
         self.nb_apps = nb_apps
-        self.nb_cycles = nb_cycles
         self.window_sizes = window_sizes
         self.queues_per_uthread = queues_per_uthread
         self.cpu_clocks = cpu_clocks
@@ -1289,10 +1286,11 @@ class LatencySwitchExperiment(Experiment):
         self.per_app = per_app
         self.iter_nb = 0
         self.always_save = always_save
+        self.distribution = distribution
 
         throughput_header = (
             "pkt_size,nb_cores,queues_per_uthread,cpu_clock,ddio_ways,"
-            "window_size,nb_uthreads,nb_cycles,nb_apps,load,throughput\n"
+            "window_size,nb_uthreads,nb_apps,load,throughput\n"
         )
 
         if not self.base_save_name.exists():
@@ -1305,7 +1303,6 @@ class LatencySwitchExperiment(Experiment):
         cores: int,
         q_per_uthread: int,
         uthreads: int,
-        nb_cycles: int,
         window_size: int,
         apps: int,
         ddio_ways: int,
@@ -1313,7 +1310,7 @@ class LatencySwitchExperiment(Experiment):
         load: int,
     ):
         stem = self.base_save_name.stem
-        stem = f"{stem}-{pkt_size}_{cores}_{q_per_uthread}_{uthreads}_{nb_cycles}_{window_size}_{apps}_{cpu_clock}_{ddio_ways}_{load}"
+        stem = f"{stem}-{pkt_size}_{cores}_{q_per_uthread}_{uthreads}_{window_size}_{apps}_{cpu_clock}_{ddio_ways}_{load}"
         return stem
 
     def _add_base_save_name(self, stem):
@@ -1329,7 +1326,6 @@ class LatencySwitchExperiment(Experiment):
                 self.ddio_ways,
                 self.window_sizes,
                 self.nb_uthreads,
-                self.nb_cycles,
                 self.nb_apps
             )
         )
@@ -1344,10 +1340,9 @@ class LatencySwitchExperiment(Experiment):
              ddio_way,
              window_size,
              uthreads,
-             nb_cycles,
              apps) in experiments:
             for i, load in enumerate(self.throughput_loads):
-                stem = self._get_stem_save_file_name(pkt_size, cores, q_per_uthread, uthreads, nb_cycles, window_size, apps, ddio_way, cpu_clock, load)
+                stem = self._get_stem_save_file_name(pkt_size, cores, q_per_uthread, uthreads, window_size, apps, ddio_way, cpu_clock, load)
                 save_file_name = self._add_base_save_name(stem)
                 batch_stats_save_file_name = self._add_base_save_name(stem + "-batch_stats")
                 stats_save_file_name = self._add_base_save_name(stem + "-stats")
@@ -1356,7 +1351,7 @@ class LatencySwitchExperiment(Experiment):
 
                 exp_str = (
                 f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
-                f"{ddio_way},{window_size},{uthreads},{nb_cycles},{apps},{load}"
+                f"{ddio_way},{window_size},{uthreads},{apps},{load}"
                 )
                 
                 if save_file_name.exists():
@@ -1373,13 +1368,13 @@ class LatencySwitchExperiment(Experiment):
                     nb_src = self.pktgen_args.get("nb_src", 1)
                     if self.per_app:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * uthreads)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, apps, window_size)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, apps, window_size, self.distribution)
                     else:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, uthreads, window_size)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, uthreads, window_size, self.distribution)
 
                 self.dut.set_cpu_clock(cpu_clock)
-                self.dut.start(cores, uthreads, apps, q_per_uthread, nb_cycles)
+                self.dut.start(cores, uthreads, apps, q_per_uthread)
                 self.dut.wait_ready()
                 self.dut.warmup(self.pktgen, pkt_size, load)
  
@@ -1650,6 +1645,9 @@ throughput_loads = [load * 1_000_000_000 for load in throughput_loads_gbps]
 
 hermes_loads_gbps = [0.134, 0.268, 0.537, 0.672, 0.746, 0.79, 0.814, 0.84, 0.896]
 hermes_loads = [load * 1_000_000_000 for load in hermes_loads_gbps]
+
+hermes_less_loads_gbps = [0.134, 0.268, 0.537, 0.6, 0.63, 0.672, 0.7, 0.74, 0.77, 0.8]
+hermes_less_loads = [load * 1_000_000_000 for load in hermes_less_loads_gbps]
 
 hermes_larger_loads_gbps = [1, 1.5, 2, 2.5, 3, 4, 5]
 hermes_larger_loads = [load * 1_000_000_000 for load in hermes_larger_loads_gbps]
@@ -2042,7 +2040,7 @@ async def hermes_experiments(
     await run_setup_task
 
     experiments: list[Experiment] = [
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. nb. uthreads (1 core)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2064,7 +2062,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-          LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. nb. uthreads (1 core)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2087,7 +2085,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=False,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. window size (1 core)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2109,7 +2107,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes Throughput Scalability",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2131,7 +2129,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. nb. cores (100 uthreads)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2153,7 +2151,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. DDIO Ways (1 core)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2175,7 +2173,7 @@ async def hermes_experiments(
             ddio_ways=[2, 4, 6, 8, 10],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. Nb. Cores",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2197,7 +2195,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. Nb. Apps and Nb Cores",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2220,7 +2218,7 @@ async def hermes_experiments(
             precision=100_000_000,
             per_app=True,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. Nb Uthreads (High Window Size)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2242,7 +2240,7 @@ async def hermes_experiments(
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
             precision=100_000_000,
         ),
-        ThroughputSwitchExperiment(
+        HermesThroughputExperiment(
             "Hermes throughput vs. Nb Apps (High Uthreads, High Window Size)",
             iterations=iterations,
             save_name=data_dir / Path("hermes_throughput.csv"),
@@ -2265,7 +2263,7 @@ async def hermes_experiments(
             precision=100_000_000,
             per_app=True,
         ), 
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes MMIO Write Time vs. Uthreads (2 cores)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2288,7 +2286,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes MMIO Write Time vs. Cores (100 uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2311,7 +2309,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Uthreads vs. Loads (14 cores)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2320,7 +2318,6 @@ async def hermes_experiments(
                 config["devices"]["enso_dut_pcie"],
                 config=config,
                 log_file=dut_log_file,
-                cmd=config["paths"]["dut_fastscheduler_constant_event_cmd"]
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -2335,7 +2332,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Uthreads vs. Loads (14 cores), exponential",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2344,7 +2341,6 @@ async def hermes_experiments(
                 config["devices"]["enso_dut_pcie"],
                 config=config,
                 log_file=dut_log_file,
-                cmd=config["paths"]["dut_fastscheduler_exponential_event_cmd"]
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
@@ -2359,7 +2355,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Load (Prefetching)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2367,7 +2363,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_echo_cmd"],
                 log_file=dut_log_file,
             ),
             pktgen=pktgen,
@@ -2382,7 +2377,7 @@ async def hermes_experiments(
             throughput_loads=throughput_loads,
             always_save=True,
         ),
-         LatencySwitchExperiment(
+         HermesLatencyExperiment(
             "Hermes RTT vs. Load (Constant, Uniform)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2390,7 +2385,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_constant_event_cmd"],
                 log_file=dut_log_file,
                 batch_work=True,
             ),
@@ -2407,33 +2401,31 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-         LatencySwitchExperiment(
-            "Hermes RTT vs. Load (Constant, Uniform, Per Packet)",
+        HermesLatencyExperiment(
+            "Hermes RTT vs. Load (Exponential)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
             dut=HermesEchoDut(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_constant_event_per_packet_cmd"],
                 log_file=dut_log_file,
-                notif_per_pkt=True,
             ),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[14],
             nb_uthreads=[100],
-            nb_cycles=[12 * 3095, 13 * 3095],
             nb_apps=[1],
-            window_sizes=[10000000],
+            window_sizes=[1000],
             queues_per_uthread=[1],
             cpu_clocks=[max_clock],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-            throughput_loads=hermes_loads,
+            throughput_loads=hermes_less_loads,
             always_save=True,
             per_app=True,
+            distribution="exponential",
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Load (Echo, Uniform, 100 Uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2457,7 +2449,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Load (Small Constant, Uniform, 100 Uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2465,7 +2457,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_small_constant_event_cmd"],
                 log_file=dut_log_file,
                 batch_work=True,
             ),
@@ -2482,7 +2473,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Load (Exponential, Uniform, 100 Uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2490,7 +2481,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_exponential_event_cmd"],
                 log_file=dut_log_file,
                 batch_work=True,
             ),
@@ -2507,7 +2497,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-         LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes RTT vs. Load (Exponential, Uniform, 20 Uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2515,7 +2505,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_exponential_event_cmd"],
                 log_file=dut_log_file,
                 batch_work=True,
             ),
@@ -2532,7 +2521,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-         LatencySwitchExperiment(
+         HermesLatencyExperiment(
             "Hermes RTT vs. Load (Exponential, Uniform, 100 Pipes)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2540,7 +2529,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_exponential_event_cmd"],
                 log_file=dut_log_file,
                 batch_work=True,
             ),
@@ -2557,7 +2545,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes Throughput Scalability (20 Uthreads)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2581,7 +2569,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes Runtime Efficiency (100 Uthreads, 14 Cores, Echo)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2605,7 +2593,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes Runtime Efficiency (100 Uthreads, 14 Cores, Constant)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2613,7 +2601,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_constant_event_cmd"],
                 log_file=dut_log_file,
                 mpstat = True,
             ),
@@ -2630,7 +2617,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
         ),
-        LatencySwitchExperiment(
+        HermesLatencyExperiment(
             "Hermes Runtime Efficiency Fast (100 Uthreads, 14 Cores, Constant)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
@@ -2638,7 +2625,6 @@ async def hermes_experiments(
                 dut_nic,
                 config["devices"]["enso_dut_pcie"],
                 config=config,
-                cmd=config["paths"]["dut_fastscheduler_constant_event_cmd"],
                 log_file=dut_log_file,
                 mpstat = True,
             ),

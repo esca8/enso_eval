@@ -33,7 +33,7 @@ from netexp.helpers import (
 from netexp.pktgen.dpdk import DpdkConfig
 from netexp.throughput import zero_loss_throughput
 
-from enso.ensogen import EnsoGen, EnsoGenSwitch
+from enso.ensogen import EnsoGen
 from enso.enso_nic import EnsoNic
 
 from set_constants import set_constants
@@ -235,7 +235,7 @@ class Dut:
     def wait_stop(self) -> None:
         raise NotImplementedError
     
-    def warmup(self, pktgen: EnsoGenSwitch,
+    def warmup(self, pktgen: EnsoGen,
         pkt_size: int,
         max_throughput: int = 1_000_000_000,
         precision: int = 100_000_000,
@@ -249,7 +249,7 @@ class Dut:
 
     def zero_loss_throughput(
         self,
-        pktgen: EnsoGenSwitch,
+        pktgen: EnsoGen,
         pkt_size: int,
         max_throughput: int = 100_000_000_000,
         precision: int = 100_000_000,
@@ -967,7 +967,7 @@ class HermesThroughputExperiment(Experiment):
         iterations: int,
         save_name: Path,
         dut: HermesEchoDut,
-        pktgen: EnsoGenSwitch,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_uthreads: list[int],
@@ -1251,7 +1251,7 @@ class HermesLatencyExperiment(Experiment):
         iterations: int,
         base_save_name: Path,
         dut: HermesEchoDut,
-        pktgen: EnsoGenSwitch,
+        pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_uthreads: list[int],
@@ -1303,14 +1303,13 @@ class HermesLatencyExperiment(Experiment):
         cores: int,
         q_per_uthread: int,
         uthreads: int,
-        window_size: int,
         apps: int,
         ddio_ways: int,
         cpu_clock: int,
         load: int,
     ):
         stem = self.base_save_name.stem
-        stem = f"{stem}-{pkt_size}_{cores}_{q_per_uthread}_{uthreads}_{window_size}_{apps}_{cpu_clock}_{ddio_ways}_{load}"
+        stem = f"{stem}-{pkt_size}_{cores}_{q_per_uthread}_{uthreads}__{apps}_{cpu_clock}_{ddio_ways}_{load}"
         return stem
 
     def _add_base_save_name(self, stem):
@@ -1324,7 +1323,7 @@ class HermesLatencyExperiment(Experiment):
                 self.queues_per_uthread,
                 self.cpu_clocks,
                 self.ddio_ways,
-                self.window_sizes,
+
                 self.nb_uthreads,
                 self.nb_apps
             )
@@ -1338,7 +1337,6 @@ class HermesLatencyExperiment(Experiment):
              q_per_uthread,
              cpu_clock,
              ddio_way,
-             window_size,
              uthreads,
              apps) in experiments:
             for i, load in enumerate(self.throughput_loads):
@@ -1351,7 +1349,7 @@ class HermesLatencyExperiment(Experiment):
 
                 exp_str = (
                 f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
-                f"{ddio_way},{window_size},{uthreads},{apps},{load}"
+                f"{ddio_way},{uthreads},{apps},{load}"
                 )
                 
                 if save_file_name.exists():
@@ -1368,10 +1366,10 @@ class HermesLatencyExperiment(Experiment):
                     nb_src = self.pktgen_args.get("nb_src", 1)
                     if self.per_app:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * uthreads)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, apps, window_size, self.distribution)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, apps, self.distribution)
                     else:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, uthreads, window_size, self.distribution)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, uthreads, self.distribution)
 
                 self.dut.set_cpu_clock(cpu_clock)
                 self.dut.start(cores, uthreads, apps, q_per_uthread)
@@ -1720,7 +1718,7 @@ async def load_pktgen_switch(
     fpga_id: str,
     pcie_addr: str,
     config: dict[str, Any],
-) -> EnsoGenSwitch:
+) -> EnsoGen:
     with console.status("Loading PktgenSwitch NIC"):
         pktgen_nic = EnsoNic(
             fpga_id,
@@ -1732,7 +1730,7 @@ async def load_pktgen_switch(
             skip_config=skip_config,
         )
 
-        pktgen = EnsoGenSwitch(
+        pktgen = EnsoGen(
             pktgen_nic,
             pcie_addr=pcie_addr,
             log_file=pktgen_log_file,
@@ -2018,26 +2016,26 @@ async def hermes_experiments(
 ) -> list[Experiment]:
     skip_config = not load_bitstream
 
-    load_dut_nic_task = asyncio.create_task(
-        load_dut_nic(dut_log_file, load_bitstream, skip_config, config)
-    )
-    load_pktgen_task = asyncio.create_task(
-        load_pktgen_switch(
-            pktgen_log_file,
-            load_bitstream,
-            skip_config,
-            config["devices"]["enso_pktgen_fpga_id"],
-            config["devices"]["enso_pktgen_pcie"],
-            config,
-        )
-    )
+    # load_dut_nic_task = asyncio.create_task(
+    #     load_dut_nic(dut_log_file, load_bitstream, skip_config, config)
+    # )
+    # load_pktgen_task = asyncio.create_task(
+    #     load_pktgen_switch(
+    #         pktgen_log_file,
+    #         load_bitstream,
+    #         skip_config,
+    #         config["devices"]["enso_pktgen_fpga_id"],
+    #         config["devices"]["enso_pktgen_pcie"],
+    #         config,
+    #     )
+    # )
 
-    dut_nic = await load_dut_nic_task
+    # dut_nic = await load_dut_nic_task
 
-    run_setup_task = asyncio.create_task(run_setup(dut_log_file, config))
+    # run_setup_task = asyncio.create_task(run_setup(dut_log_file, config))
 
-    pktgen = await load_pktgen_task
-    await run_setup_task
+    # pktgen = await load_pktgen_task
+    # await run_setup_task
 
     experiments: list[Experiment] = [
         HermesThroughputExperiment(

@@ -39,19 +39,39 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
         print(f"export PKTGEN_ENSO_PATH={PKTGEN_ENSO_PATH}")
 
     DUT_ENSO_EVAL_PATH = config["paths"]["dut_path"]
+        
+    if len(DUT_ENSO_EVAL_PATH) == 0:
+        raise RuntimeError(f"Must define paths.dut_path in {config_file}")
+    
     DUT_ENSO_PATH = f"{DUT_ENSO_EVAL_PATH}/enso"
     config["paths"]["dut_enso_path"] = DUT_ENSO_PATH
 
-    if len(DUT_ENSO_EVAL_PATH) == 0:
-        raise RuntimeError(f"Must define paths.dut_path in {config_file}")
+    DUT_HERMES_PATH = f"{DUT_ENSO_EVAL_PATH}/hermes"
+    config["paths"]["dut_hermes_path"] = DUT_HERMES_PATH
+    
+    DUT_SHINKANSEN_PATH = f"{DUT_ENSO_EVAL_PATH}/shinkansen_sw"
+    config["paths"]["dut_shinkansen_path"] = DUT_SHINKANSEN_PATH
 
     if print_shell_vars:
         print(f"export DUT_ENSO_EVAL_PATH={DUT_ENSO_EVAL_PATH}")
         print(f"export DUT_ENSO_PATH={DUT_ENSO_PATH}")
+        print(f"export DUT_HERMES_PATH={DUT_HERMES_PATH}")
 
     RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     config["paths"]["dut_enso_echo_cmd"] = RUN_ENSO_ECHO_CMD
 
+    RUN_HERMES_ECHO_EVENT_CMD = f"sudo {DUT_HERMES_PATH}/build/examples/echo_event"
+    config["paths"]["dut_hermes_echo_event_cmd"] = RUN_HERMES_ECHO_EVENT_CMD
+
+    RUN_HERMES_BATCH_CMD = f"sudo {DUT_HERMES_PATH}/build/examples/batch_work"
+    config["paths"]["dut_hermes_batch_cmd"] = RUN_HERMES_BATCH_CMD
+
+    RUN_MPSTAT_CMD = "taskset -c 15 mpstat 1 -N ALL -P ALL 2>&1 | taskset -c 15 ts %s > mpstat.log"
+    config["paths"]["dut_mpstat_cmd"] = RUN_MPSTAT_CMD
+    
+    RUN_SHINKANSEN_ECHO_CMD = f"sudo {DUT_SHINKANSEN_PATH}/build/dataplane/src/shinkansen_sw"
+    config["paths"]["dut_shinkansen_echo_cmd"] = RUN_SHINKANSEN_ECHO_CMD
+    
     RUN_ENSO_FORWARD_CMD = (
         f"sudo {DUT_ENSO_PATH}/build/software/examples/l2_forward"
     )

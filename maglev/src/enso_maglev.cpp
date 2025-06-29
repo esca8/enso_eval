@@ -61,6 +61,7 @@ void int_handler([[maybe_unused]] int signal) { keep_running = 0; }
 
 void run_maglev(uint32_t nb_queues, uint32_t core_id, uint32_t nb_backends,
                 enso::stats_t* stats) {
+  (void)core_id;
   std::this_thread::sleep_for(std::chrono::seconds(1));
 
   std::cout << "Running on core " << sched_getcpu() << std::endl;
@@ -68,7 +69,7 @@ void run_maglev(uint32_t nb_queues, uint32_t core_id, uint32_t nb_backends,
   using enso::Device;
   using enso::RxTxPipe;
 
-  std::unique_ptr<Device> dev = Device::Create(nb_queues, core_id);
+  std::unique_ptr<Device> dev = Device::Create();
   std::vector<RxTxPipe*> pipes;
 
   if (!dev) {

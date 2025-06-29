@@ -64,7 +64,7 @@ void run_echo_event(uint32_t nb_streams, uint32_t core_id,
   using enso::Device;
   using enso::RxPipe;
 
-  std::unique_ptr<Device> dev = Device::Create(nb_streams, core_id);
+  std::unique_ptr<Device> dev = Device::Create();
   std::vector<RxPipe*> pipes;
 
   if (!dev) {

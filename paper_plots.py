@@ -26,11 +26,13 @@ if sys.version_info < (3, 9, 0):
     raise RuntimeError("Python 3.9 or a more recent version is required.")
 
 SYSTEM_NAME = "Ensō"
+HERMES_NAME = "Hermes"
 SYSTEM_NAME_SHORT = "Ensō"
 BUFFER_NAME_PLURAL = "Ensō Pipes"
 E810_NAME = "E810"
 
 FILE_SUFFIX = "enso"
+HERMES_SUFFIX = "hermes"
 
 inches_per_pt = 1.0 / 72.27
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
@@ -151,7 +153,7 @@ if talk:
             "pgf.texsystem": "xelatex",
             "pgf.preamble": """
             \\usepackage{fontspec}
-            \\setsansfont{Montserrat}
+            \\setsansfont{Arial}
         """,
         }
     )
@@ -489,7 +491,7 @@ def __generic_plot_rate_vs_ddio_ways(
     set_figsize=None,
     show_eth_line_on_legend=True,
 ) -> None:
-    ddio_ways_list = [0, 1, 2, 4, 8, 11]
+    ddio_ways_list = [2, 4, 6, 8, 10]
     fig, ax = plt.subplots()
 
     for config_name, (label, config_file) in configs.items():
@@ -498,9 +500,7 @@ def __generic_plot_rate_vs_ddio_ways(
         with open(data_dir / config_file, newline="") as f:
             rd = csv.DictReader(f)
             for row in rd:
-                if filter_row(row, data_filter[config_name]):
-                    continue
-
+                print(row)
                 ddio_ways = int(row["ddio_ways"])
                 pkt_size = int(row["pkt_size"])
                 if use_rates:
@@ -509,7 +509,7 @@ def __generic_plot_rate_vs_ddio_ways(
                 packet_rate_mpps = (throughput / ((pkt_size + 20) * 8)) / 1e6
                 rate_by_ddio_ways[ddio_ways].append(packet_rate_mpps)
                 throughput_by_ddio_ways[ddio_ways].append(throughput * 1e-9)
-
+        print(throughput_by_ddio_ways)
         rate_medians = []
         rate_errors = []
 
@@ -520,15 +520,15 @@ def __generic_plot_rate_vs_ddio_ways(
                 rates = throughput_by_ddio_ways[ddio_ways]
 
             rates.sort()
-            rates = rates[1:-1]  # Remove min and max.
+            # rates = rates[1:-1]  # Remove min and max.
             median = statistics.median(rates)
-            if len(rates) < 2:
-                stddev = 0
-                warn("Not enough samples to calculate stddev")
-            else:
-                stddev = statistics.stdev(rates)
+            # if len(rates) < 2:
+            #     stddev = 0
+            #     warn("Not enough samples to calculate stddev")
+            # else:
+            # stddev = statistics.stdev(rates)
             rate_medians.append(median)
-            rate_errors.append(stddev)
+            rate_errors.append(0)
 
         ax.errorbar(
             ddio_ways_list, rate_medians, yerr=rate_errors, label=label
@@ -546,6 +546,92 @@ def __generic_plot_rate_vs_ddio_ways(
         raise RuntimeError("Must choose throughput or rate")
 
     ax.set_xlabel("Number of DDIO ways")
+    ax.set_ylabel(y_label)
+
+    if legend_kwargs is None:
+        ax.legend()
+    else:
+        ax.legend(**legend_kwargs)
+
+    if set_figsize is None:
+        set_figsize = figsize
+
+    fig.set_size_inches(*set_figsize)
+    fig.tight_layout(pad=0.1)
+
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
+
+    if opts.get("save_png", False):
+        plt.savefig(dest_dir / f"{fig_name}.png")
+
+def __generic_plot_rate_vs_window_size(
+    data_dir: Path,
+    dest_dir: Path,
+    configs: dict[str, tuple[str, Path]],
+    data_filter: dict[str, dict[str, str]],
+    fig_name: str,
+    legend_kwargs: dict,
+    opts: dict,
+    use_rates: bool = False,
+    use_throughput=True,
+    set_figsize=None,
+    show_eth_line_on_legend=True,
+) -> None:
+    ddio_ways_list = [2, 4, 6, 8, 10]
+    fig, ax = plt.subplots()
+
+    for config_name, (label, config_file) in configs.items():
+        rate_by_ddio_ways = defaultdict(list)
+        throughput_by_ddio_ways = defaultdict(list)
+        with open(data_dir / config_file, newline="") as f:
+            rd = csv.DictReader(f)
+            for row in rd:
+                print(row)
+                ddio_ways = int(row["ddio_ways"])
+                pkt_size = int(row["pkt_size"])
+                if use_rates:
+                    assert pkt_size == 64
+                throughput = float(row["throughput"])
+                packet_rate_mpps = (throughput / ((pkt_size + 20) * 8)) / 1e6
+                rate_by_ddio_ways[ddio_ways].append(packet_rate_mpps)
+                throughput_by_ddio_ways[ddio_ways].append(throughput * 1e-9)
+        print(throughput_by_ddio_ways)
+        rate_medians = []
+        rate_errors = []
+
+        for ddio_ways in ddio_ways_list:
+            if use_rates:
+                rates = rate_by_ddio_ways[ddio_ways]
+            else:
+                rates = throughput_by_ddio_ways[ddio_ways]
+
+            rates.sort()
+            # rates = rates[1:-1]  # Remove min and max.
+            median = statistics.median(rates)
+            # if len(rates) < 2:
+            #     stddev = 0
+            #     warn("Not enough samples to calculate stddev")
+            # else:
+            # stddev = statistics.stdev(rates)
+            rate_medians.append(median)
+            rate_errors.append(0)
+
+        ax.errorbar(
+            ddio_ways_list, rate_medians, yerr=rate_errors, label=label
+        )
+
+    if use_rates and use_throughput:
+        y_label = "Packet rate (Mpps)"
+    elif use_throughput:
+        y_label = "Throughput (Gbps)"
+        ax.set_ylim(0, 100)
+    elif use_rates:
+        y_label = "Packet rate (Mpps)"
+        ax.set_ylim(0, 150)
+    else:
+        raise RuntimeError("Must choose throughput or rate")
+
+    ax.set_xlabel("Pcap Window Size")
     ax.set_ylabel(y_label)
 
     if legend_kwargs is None:
@@ -615,6 +701,52 @@ def plot_rate_vs_cores(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         on_end=set_ticks,
     )
 
+
+def plot_rate_vs_ddio_ways(data_dir: Path, dest_dir: Path, opts: dict) -> None:
+    configs = {
+        "hermes": (HERMES_NAME, f"{HERMES_SUFFIX}_throughput.csv"),
+    }
+
+    data_filter = {
+        "hermes": {
+            "pkt_size": "64",
+            "queues_per_core": "2",
+            "cpu_clock": "3100000",
+            "nb_cycles": "0",
+            "nb_cores": "1",
+            "nb_uthreads": "20"
+        },
+    }
+
+    # set_fig_size = [width_third, height_third * 0.8]
+    set_fig_size = [width * 0.8, height * 0.8]
+
+    if talk:
+        set_fig_size = [width, height]
+
+    def set_ticks(_, ax):
+        ax.axhline(y=148.8, color="r", linestyle="--", lw=0.5, label=None)
+        yticks = [0, 50, 100, 150]
+        ax.set_yticks(yticks)
+        ax.set_yticklabels(yticks)
+
+    show_eth_line_on_legend = talk
+
+    __generic_plot_rate_vs_ddio_ways(
+        data_dir,
+        dest_dir,
+        configs,
+        data_filter,
+        "rate_vs_ddio_ways",
+        set_figsize=set_fig_size,
+        legend_kwargs=dict(
+            loc="lower right", ncol=2, bbox_to_anchor=(0, 1, 1, 1)
+        ),
+        opts=opts,
+        use_rates=True,
+        use_throughput=False,
+        show_eth_line_on_legend=show_eth_line_on_legend,
+    )
 
 def plot_rate_vs_cores_vs_pkt_sizes(
     data_dir: Path, dest_dir: Path, opts: dict
@@ -1118,22 +1250,28 @@ def _generic_subplot_rtt_vs_load(
 
         throughput_by_load = defaultdict(list)
         base_file_path = data_dir / base_file
+        
+        print(base_file_path)
+        
 
         if not base_file_path.exists():
             continue
+        
+        print(base_file_path)
 
         with open(base_file_path, newline="") as f:
             rd = csv.DictReader(f)
             for row in rd:
                 if filter_row(row, data_filter[config_name]):
                     continue
-
+  
                 load = int(row["load"])
                 throughput_gbps = float(row["throughput"]) / 1e9
                 throughput_by_load[load].append(throughput_gbps)
                 loads.add(load)
 
         for load in sorted(loads):
+            print(f"load: {load}")
             csv_file = csv_file_pattern.replace("{load}", str(load))
             file_path = data_dir / csv_file
             if not file_path.exists():
@@ -1388,32 +1526,32 @@ def plot_rtt_vs_load_reactive_notif(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
     fig_name = "rtt_vs_load_reactive_notif"
-    # q_per_core = 4
-    q_per_core = 2
-
+    nb_cores = 1
+    q_per_uthread = 2
+ 
     configs = {
         "reactive_notif": (
             "Reactive",
             f"{FILE_SUFFIX}_hist.csv",
-            f"{FILE_SUFFIX}_hist-64_1_{q_per_core}_3100000_" + "{load}.csv",
+            f"{FILE_SUFFIX}_hist-64_{nb_cores}_{q_per_uthread}_3100000_" + "{load}.csv",
         ),
         "notif_per_pkt": (
             "Per packet",
             f"{FILE_SUFFIX}_notif_per_pkt_hist.csv",
-            f"{FILE_SUFFIX}_notif_per_pkt_hist-64_1_{q_per_core}_3100000_"
+            f"{FILE_SUFFIX}_notif_per_pkt_hist-64_{nb_cores}_{q_per_uthread}_3100000_"
             + "{load}.csv",
         ),
     }
     data_filter = {
         "reactive_notif": {
             "pkt_size": "64",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
+            "queues_per_uthread": f"{q_per_uthread}",
+            "nb_cores": f"{nb_cores}",
         },
         "notif_per_pkt": {
             "pkt_size": "64",
-            "queues_per_core": f"{q_per_core}",
-            "nb_cores": "1",
+            "queues_per_uthread": f"{q_per_uthread}",
+            "nb_cores": f"{nb_cores}",
         },
     }
 
@@ -1424,8 +1562,10 @@ def plot_rtt_vs_load_reactive_notif(
     valid_data = _generic_subplot_rtt_vs_load(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
+    
 
     if not valid_data:
+        print("invalid data")
         return
 
     plt.legend(bbox_to_anchor=(1, 1.05))
@@ -1442,7 +1582,6 @@ def plot_rtt_vs_load_reactive_notif(
     fig.tight_layout(pad=tight_layout_pad)
 
     plt.savefig(dest_dir / f"{fig_name}.pdf")
-
     if opts.get("save_png", False):
         plt.savefig(dest_dir / f"{fig_name}.png")
 
@@ -2085,6 +2224,7 @@ def main(data_dir, plot_dir, pick, png):
             plot_log_monitor,
             plot_motivation_pcie_bw,
             plot_motivation_cache,
+            plot_rate_vs_ddio_ways
         ]
     else:
         function_name = f"plot_{pick}"

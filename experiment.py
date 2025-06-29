@@ -697,6 +697,7 @@ class HermesLatencyExperiment(Experiment):
         ddio_ways: list[int],
         throughput_loads: list[int],
         target_duration: int = 5,
+        poisson: bool = False,
         always_save: bool = False,
         per_app: bool = False,
         pktgen_args: Optional[dict[str, int]] = None,
@@ -721,6 +722,7 @@ class HermesLatencyExperiment(Experiment):
         self.iter_nb = 0
         self.always_save = always_save
         self.distribution = distribution
+        self.poisson = poisson
 
         throughput_header = (
             "pkt_size,nb_cores,queues_per_uthread,cpu_clock,ddio_ways,"
@@ -791,6 +793,8 @@ class HermesLatencyExperiment(Experiment):
 
                 step_progress.update(task_id, description=f"({exp_str})")
 
+                pps = load / ((pkt_size + 20) * 8)
+
                 if "pcap" in self.pktgen_args:
                     raise NotImplementedError
                 else:
@@ -798,17 +802,16 @@ class HermesLatencyExperiment(Experiment):
                     nb_src = self.pktgen_args.get("nb_src", 1)
                     if self.per_app:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * uthreads)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, pps)
                     else:
                         nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread)
-                        self.pktgen.set_params(pkt_size, nb_src, nb_dst)
+                        self.pktgen.set_params(pkt_size, nb_src, nb_dst, pps)
 
                 self.dut.set_cpu_clock(cpu_clock)
                 self.dut.start(cores, uthreads, apps, q_per_uthread)
                 self.dut.wait_ready()
                 self.dut.warmup(self.pktgen, pkt_size, load)
  
-                pps = load / ((pkt_size + 20) * 8)
                 nb_pkts = int(pps * self.target_duration)
 
                 # Make sure RTT hist is enabled.
@@ -817,7 +820,7 @@ class HermesLatencyExperiment(Experiment):
 
                 self.pktgen.clean_stats()
 
-                self.pktgen.start(load, nb_pkts, distribution = self.distribution)
+                self.pktgen.start(load, nb_pkts, distribution = self.distribution, poisson=self.poisson)
 
                 save_file = True
 
@@ -1088,9 +1091,7 @@ hermes_small_loads = [load * 1_000_000_000 for load in hermes_small_gbps]
 hermes_large_loads_gbps = [5, 7.5, 10, 20, 30, 40, 50]
 hermes_large_loads = [load * 1_000_000_000 for load in hermes_large_loads_gbps]
 
-
 pkt_sizes = [64, 128, 256, 512, 1024, 1518]
-
 
 async def load_dut_nic(
     dut_log_file: TextIO,
@@ -1445,7 +1446,6 @@ async def hermes_experiments(
             nb_cores=[2],
             nb_uthreads=[2, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
             nb_apps=[1],
-            
             queues_per_uthread=[1],
             cpu_clocks=[max_clock],
             ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
@@ -1564,7 +1564,7 @@ async def hermes_experiments(
             per_app=True,
         ),
         HermesLatencyExperiment(
-            "Hermes RTT vs. Load (Exponential)",
+            "Hermes RTT vs. Load (Exponential, Poisson)",
             iterations=1,
             base_save_name=data_dir / Path("enso_hist.csv"),
             dut=HermesEchoDut(
@@ -1585,6 +1585,7 @@ async def hermes_experiments(
             always_save=True,
             per_app=True,
             distribution="exponential",
+            poisson=True
         ),
         HermesLatencyExperiment(
             "Hermes RTT vs. Load (Echo, Uniform, 100 Uthreads)",

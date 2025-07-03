@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
   for (uint32_t i = 0; i < request_rates.size(); i++) {
     /* Create a packet transmit schedule based on a Poisson arrival rate. */
     uint32_t rate_in_pps = request_rates[i];
-    std::vector<double> poisson_schedule(rate);
+    std::vector<double> poisson_schedule(rate_in_pps);
     /* Taking [rate_in_pps/1_000_000] to model the packets per us */
     std::exponential_distribution<double> rd(1.0 / (1000000.0 / rate_in_pps));
     std::generate(poisson_schedule.begin(), poisson_schedule.end(),

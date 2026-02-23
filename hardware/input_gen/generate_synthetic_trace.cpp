@@ -48,7 +48,7 @@
 #include <vector>
 
 constexpr uint32_t kMaxPktSize = 1518;
-constexpr char kDstMac[] = "aa:aa:aa:aa:aa:aa";
+constexpr char kDstMac[] = "B8:59:9F:0B:3B:D8";
 constexpr char kSrcMac[] = "bb:bb:bb:bb:bb:bb";
 
 static constexpr uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
@@ -117,10 +117,13 @@ int main(int argc, char** argv) {
   ts.tv_usec = 0;
   uint8_t pkt[kMaxPktSize];
   memset(pkt, 0, kMaxPktSize);
-
+  
   struct ether_header* l2_hdr = (struct ether_header*)&pkt;
   struct iphdr* l3_hdr = (struct iphdr*)(l2_hdr + 1);
   struct udphdr* l4_hdr = (struct udphdr*)(l3_hdr + 1);
+
+  uint8_t* payload = (uint8_t*)(l4_hdr + 1); 
+  memcpy(payload, "abcdefghijklmnopqrstuvwx", 24);
 
   *((struct ether_addr*)&l2_hdr->ether_dhost) = dst_mac;
   *((struct ether_addr*)&l2_hdr->ether_shost) = src_mac;
@@ -137,14 +140,19 @@ int main(int argc, char** argv) {
   struct pcap_pkthdr pkt_hdr;
   pkt_hdr.ts = ts;
 
-  uint32_t src_ip = ip(192, 168, 0, 0);
-  uint32_t dst_ip = ip(192, 168, 0, dst_start);
+  uint32_t src_ip = ip(192, 168, 0, 1);
+  uint32_t dst_ip = ip(192, 168, 1, dst_start);
 
   uint32_t mss =
       pkt_size - sizeof(*l2_hdr) - sizeof(*l3_hdr) - sizeof(*l4_hdr) - 4;
 
   // Seed the random generator.
   std::mt19937 g(dst_start);
+
+  // Distribute packets across 15 destination ports (80-94) for Caladan multi-spawner
+//   constexpr int nb_dest_ports = 15;
+  constexpr int base_dest_port = 80;
+  constexpr int base_src_port = 8080;
 
   for (uint32_t i = 0; i < request_rates.size(); i++) {
     /* Create a packet transmit schedule based on a Poisson arrival rate. */
@@ -169,10 +177,9 @@ int main(int argc, char** argv) {
     double nb_pkts = 0;
 
     while (nb_pkts < rate_in_pps) {
-      int i = packet_order[nb_pkts];
-      l3_hdr->daddr = htonl(dst_ip + (uint32_t)i);
-      uint32_t src_offset = i / (nb_dst / nb_src);
-      l3_hdr->saddr = htonl(src_ip + src_offset);
+      uint32_t i = (uint32_t)packet_order[nb_pkts];
+      l3_hdr->daddr = htonl(dst_ip);
+      l3_hdr->saddr = htonl(src_ip);
 
       l3_hdr->tot_len = htons(mss + sizeof(*l3_hdr) + sizeof(*l4_hdr));
 
@@ -181,8 +188,11 @@ int main(int argc, char** argv) {
       ts.tv_usec = poisson_schedule[nb_pkts] * 100;
       pkt_hdr.ts = ts;
 
-      l4_hdr->dest = htons(80);
-      l4_hdr->source = htons(8080);
+      // Distribute dest ports across 80-94 (by pkt order)
+      l4_hdr->dest = htons(base_dest_port + i);
+      // Distribute src ports across 8080-8180 (round-robin)
+      l4_hdr->source = htons(base_src_port + (int(nb_pkts) % nb_src));
+
       l4_hdr->len = htons(sizeof(*l4_hdr) + mss);
 
       pcap_dump((u_char*)pdumper, &pkt_hdr, pkt);

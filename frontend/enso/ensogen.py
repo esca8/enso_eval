@@ -138,11 +138,12 @@ class EnsoGen(Pktgen):
             f"{pcap_gen_cmd} {pkt_size} {nb_src} {nb_dst} {dst_start} --output-pcap {pcap_dst} --request-rate {pps}"
         )
         
-        print(pcap_gen_cmd)
+        print("pcap_gen_cmd: ", pcap_gen_cmd)
         pcap_gen_cmd = self.nic.host.run_command(
             pcap_gen_cmd, print_command=self.log_file
         )
         pcap_gen_cmd.watch(stdout=self.log_file, stderr=self.log_file)
+        print("done w/ gen pcap")
 
         status = pcap_gen_cmd.recv_exit_status()
         if status != 0:
@@ -221,7 +222,7 @@ class EnsoGen(Pktgen):
         if self.pcie_addr is not None:
             command += f" --pcie-addr {self.pcie_addr}"
 
-        print(f"Ensogen cmd: {command}")
+        print(f"\n== Ensogen cmd: {command}")
         
         self.pktgen_cmd = self.nic.host.run_command(
             command,
@@ -363,8 +364,12 @@ class EnsoGen(Pktgen):
 
     def get_pcap_mean_pkt_size(self, pcap_path: str) -> float:
         cmd_str = f"{self.nic.enso_path}/{GET_PCAP_SIZE_CMD} {pcap_path}"
+        print(f"cmd: {cmd_str}")
         cmd = self.nic.host.run_command(cmd_str, pty=True)
         output = cmd.watch(keyboard_int=lambda: cmd.send("\x03"))
+        print(f"output={output}")
+        if(output == ''):
+            return 60
         status = cmd.recv_exit_status()
 
         if status != 0:

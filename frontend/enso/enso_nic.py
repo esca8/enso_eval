@@ -105,11 +105,14 @@ class EnsoNic(IntelFpga):
         self.latency_opt = latency_opt
 
         if setup_sw:
+            print("!! setup_sw")
             self.setup_sw()
 
     def setup_sw(self):
+        print("cmd= ", f"{self.enso_path}/{SETUP_SW_CMD} {self.dsc_buf_size} "
+            f"{self.pkt_buf_size} {self.latency_opt}")
         sw_setup = self.host.run_command(
-            f"{self.enso_path}/{SETUP_SW_CMD} {self.dsc_buf_size} "
+            f"sudo {self.enso_path}/{SETUP_SW_CMD} {self.dsc_buf_size} "
             f"{self.pkt_buf_size} {self.latency_opt}",
             pty=True,
         )

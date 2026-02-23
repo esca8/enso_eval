@@ -66,6 +66,7 @@ int socket([[maybe_unused]] int domain, [[maybe_unused]] int type,
     std::cerr << "Maximum number of sockets reached" << std::endl;
     return -1;
   }
+  printf("++ enso: creating socket\n"); 
 
   struct SocketInternal socket_entry;
 
@@ -75,8 +76,10 @@ int socket([[maybe_unused]] int domain, [[maybe_unused]] int type,
   struct RxEnsoPipeInternal* enso_pipe = &socket_entry.enso_pipe;
 
   int bar = -1;
+  printf("++ enso: init dma\n"); 
   int socket_id = dma_init(nb_pair, enso_pipe, bdf, bar,
                            std::string(kHugePageDefaultPrefix), fallback);
+  printf("++ enso: done init dma\n"); 
   if (unlikely(socket_id < 0)) {
     std::cerr << "Problem initializing DMA" << std::endl;
     return -1;
@@ -86,6 +89,7 @@ int socket([[maybe_unused]] int domain, [[maybe_unused]] int type,
 
   // FIXME(sadok): Use __sync_fetch_and_add to update atomically.
   ++nb_open_sockets;
+  printf("++ enso: done creating socket | id=%d\n", socket_id); 
 
   return socket_id;
 }
@@ -179,6 +183,7 @@ ssize_t recv_select(int ref_sockfd, int* sockfd, void** buf, size_t len,
 
 ssize_t send(int sockfd, uint64_t phys_addr, size_t len, int flags) {
   (void)flags;
+//   printf("!! enso send: phys_addr=%ld", phys_addr); 
   return send_to_queue(open_sockets[sockfd].notification_buf_pair, phys_addr,
                        len);
 }

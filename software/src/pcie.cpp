@@ -239,6 +239,7 @@ int notification_buf_init(uint32_t bdf, int32_t bar,
 int enso_pipe_init(struct RxEnsoPipeInternal* enso_pipe,
                    struct NotificationBufPair* notification_buf_pair,
                    bool fallback) {
+  printf("Enso pipe init\n");
   void* uio_mmap_bar2_addr = notification_buf_pair->uio_mmap_bar2_addr;
   DevBackend* fpga_dev =
       static_cast<DevBackend*>(notification_buf_pair->fpga_dev);
@@ -259,12 +260,15 @@ int enso_pipe_init(struct RxEnsoPipeInternal* enso_pipe,
   enso_pipe->regs = (struct QueueRegs*)enso_pipe_regs;
   enso_pipe->uio_mmap_bar2_addr = uio_mmap_bar2_addr;
   // Make sure the queue is disabled.
+
+  printf("MMIO1\n");
   DevBackend::mmio_write32(&enso_pipe_regs->rx_mem_low, 0,
                            notification_buf_pair->uio_mmap_bar2_addr);
   DevBackend::mmio_write32(&enso_pipe_regs->rx_mem_high, 0,
                            notification_buf_pair->uio_mmap_bar2_addr);
-
   uint64_t mask = (1L << 32L) - 1L;
+
+  printf("MMIO2\n");
   while ((DevBackend::mmio_read32(&enso_pipe_regs->rx_mem_low,
                                   notification_buf_pair->uio_mmap_bar2_addr) &
           (~mask)) != 0 ||
@@ -274,6 +278,7 @@ int enso_pipe_init(struct RxEnsoPipeInternal* enso_pipe,
     continue;
   }
 
+  printf("MMIO3\n");
   // Make sure head and tail start at zero.
   DevBackend::mmio_write32(&enso_pipe_regs->rx_tail, 0,
                            notification_buf_pair->uio_mmap_bar2_addr);
@@ -282,13 +287,16 @@ int enso_pipe_init(struct RxEnsoPipeInternal* enso_pipe,
          0)
     continue;
 
+  printf("MMIO4\n");
   DevBackend::mmio_write32(&enso_pipe_regs->rx_head, 0,
                            notification_buf_pair->uio_mmap_bar2_addr);
   while (DevBackend::mmio_read32(&enso_pipe_regs->rx_head,
                                  notification_buf_pair->uio_mmap_bar2_addr) !=
-         0)
+         0) {
     continue;
+    }
 
+    printf("Hugepage\n"); 
   std::string huge_page_path = notification_buf_pair->huge_page_prefix +
                                std::string(kHugePageRxPipePathPrefix) +
                                std::to_string(enso_pipe_id);
@@ -316,13 +324,17 @@ int enso_pipe_init(struct RxEnsoPipeInternal* enso_pipe,
   // Setting the address enables the queue. Do this last.
   // The least significant bits in rx_mem_low are used to keep the notification
   // buffer ID. Therefore we add `notification_buf_pair->id` to the address.
+  printf("MMIO5\n");
   DevBackend::mmio_write32(&enso_pipe_regs->rx_mem_low,
                            (uint32_t)phys_addr + notification_buf_pair->id,
                            notification_buf_pair->uio_mmap_bar2_addr);
+  printf("MMIO6\n");
   DevBackend::mmio_write32(&enso_pipe_regs->rx_mem_high,
                            (uint32_t)(phys_addr >> 32),
                            notification_buf_pair->uio_mmap_bar2_addr);
+  printf("Fallback queue config\n");
   update_fallback_queues_config(notification_buf_pair);
+  printf("Returning from enso_pipe_init...\n");
   return enso_pipe_id;
 }
 
@@ -338,6 +350,7 @@ int dma_init(struct NotificationBufPair* notification_buf_pair,
     return -1;
   }
 
+  printf("Notif buf init\n");
   // Set notification buffer only for the first socket.
   if (notification_buf_pair->ref_cnt == 0) {
     int ret = notification_buf_init(bdf, bar, notification_buf_pair,
@@ -663,6 +676,7 @@ void update_tx_head(struct NotificationBufPair* notification_buf_pair) {
 int send_config(struct NotificationBufPair* notification_buf_pair,
                 struct TxNotification* config_notification,
                 CompletionCallback* completion_callback) {
+  printf("!! send_config\n"); 
   struct TxNotification* tx_buf = notification_buf_pair->tx_buf;
   uint32_t tx_tail = notification_buf_pair->tx_tail;
   uint32_t free_slots =
@@ -673,6 +687,7 @@ int send_config(struct NotificationBufPair* notification_buf_pair,
   }
 
   // Block until we can send.
+  printf("!! send_config: waiting\n"); 
   while (unlikely(free_slots == 0)) {
     ++notification_buf_pair->tx_full_cnt;
     update_tx_head(notification_buf_pair);
@@ -688,20 +703,25 @@ int send_config(struct NotificationBufPair* notification_buf_pair,
 
   tx_tail = (tx_tail + 1) % kNotificationBufSize;
   notification_buf_pair->tx_tail = tx_tail;
+
+  printf("!! mmio write 7\n"); 
   DevBackend::mmio_write32(notification_buf_pair->tx_tail_ptr, tx_tail,
                            notification_buf_pair->uio_mmap_bar2_addr);
 
+  printf("!! wait for req to be consumed\n"); 
   // Wait for request to be consumed.
   uint32_t nb_unreported_completions =
       notification_buf_pair->nb_unreported_completions;
   while (notification_buf_pair->nb_unreported_completions ==
          nb_unreported_completions) {
     if (park_callback_ != nullptr) {
+        printf("!! send_config: invoking park_callback_ \n"); 
       std::invoke(park_callback_);
     }
+    // printf("!! send_config: update tx head\n"); 
     update_tx_head(notification_buf_pair);
   }
-
+  printf("!! invoke callback\n"); 
   // iterate over all nb_unreported_completions and invoke completion callback
   if (completion_callback != nullptr) {
     uint32_t unreported_config_completions =

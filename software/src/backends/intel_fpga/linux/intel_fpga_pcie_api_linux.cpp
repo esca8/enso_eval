@@ -110,6 +110,7 @@ int IntelFpgaPcieDev::Init(unsigned int bdf, int bar) noexcept {
   ssize_t fd;
   int result;
   unsigned int u_bar;
+  std::cout << "!! fpga backend" << std::endl;
 
   fd = open("/dev/intel_fpga_pcie_drv", O_RDWR | O_CLOEXEC);
 

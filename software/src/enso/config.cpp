@@ -203,6 +203,7 @@ int disable_per_packet_rate_limit(
 static int configure_fallback_queues(
     struct NotificationBufPair* notification_buf_pair,
     uint32_t nb_fallback_queues, bool enable_rr) {
+  printf("!! configure_fallback_queues\n"); 
   struct FallbackQueueConfig config;
 
   config.signal = 2;
@@ -217,6 +218,7 @@ static int configure_fallback_queues(
     ++cnt;
   }
   config.fallback_queue_mask = cnt ? (1 << (cnt - 1)) - 1 : 0;
+  printf("!! configure_fallback_queues - send_config\n"); 
 
   return send_config(notification_buf_pair, (struct TxNotification*)&config);
 }
@@ -246,16 +248,19 @@ int disable_round_robin(struct NotificationBufPair* notification_buf_pair) {
 
 int update_fallback_queues_config(
     struct NotificationBufPair* notification_buf_pair) {
+  printf("\n!!! update_fallback_queues_config\n"); 
   int enable_rr = get_round_robin_status(notification_buf_pair);
+  printf("\n!!! update_fallback_queues_config: enable_rr\n"); 
 
   if (enable_rr < 0) {
     return enable_rr;
   }
-
+  printf("\n!!! update_fallback_queues_config: enable_rr >= 0\n"); 
   int nb_fallback_queues = get_nb_fallback_queues(notification_buf_pair);
   if (nb_fallback_queues < 0) {
     return nb_fallback_queues;
   }
+  printf("\n!!! nb_fallback_queues=%d\n", nb_fallback_queues); 
 
   return configure_fallback_queues(notification_buf_pair, nb_fallback_queues,
                                    (bool)enable_rr);

@@ -122,7 +122,9 @@ inline void set_pkt_delay(const uint8_t* pkt, uint32_t delay) {
  * @param cycles Number of cycles to wait.
  */
 inline void set_pkt_cycles(const uint8_t* pkt, uint64_t cycles) {
-  *((uint64_t*)(pkt)) = htobe64(cycles);
+    // printf("from Ensō: set cycles=%ld", cycles); 
+    // first byte of payload: 4 (Ethernet header) + 20 (IP header) + 8 (UDP header) = 42.  
+  *((uint64_t*)(pkt+42)) = htobe64(cycles);
 }
 
 /**
@@ -132,7 +134,8 @@ inline void set_pkt_cycles(const uint8_t* pkt, uint64_t cycles) {
  * @return Number of cycles to wait.
  */
 inline uint64_t get_pkt_cycles(const uint8_t* pkt) {
-  uint64_t cycles = *((uint64_t*)(pkt));
+  uint64_t cycles = *((uint64_t*)(pkt+42));
+    // printf("from Ensō: get cycles=%ld", cycles); 
   return be64toh(cycles);
 }
 

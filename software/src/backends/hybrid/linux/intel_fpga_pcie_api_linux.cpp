@@ -111,6 +111,8 @@ int IntelFpgaPcieDev::Init(unsigned int bdf, int bar) noexcept {
   int result;
   unsigned int u_bar;
 
+  std::cout << "!! hybrid backend !!" << std::endl;
+
   fd = open("/dev/intel_fpga_pcie_drv", O_RDWR | O_CLOEXEC);
 
   if (fd == -1) {

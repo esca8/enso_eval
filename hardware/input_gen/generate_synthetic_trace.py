@@ -25,7 +25,7 @@ def generate_pcap(nb_pkts, out_pcap, pkt_size, nb_src, nb_dest, batch_size):
     sample_pkts = []
     ipv4_len = pkt_size - 14 - 4
     for i in range(nb_dest):
-        dst_ip = ipaddress.ip_address("192.168.0.0") + i
+        dst_ip = ipaddress.ip_address("192.168.1.0") + i
         src_offset = int(i / (nb_dest / nb_src))
         src_ip = ipaddress.ip_address("192.168.0.0") + src_offset
         pkt = (

@@ -41,6 +41,16 @@
 #include <sys/mman.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <rte_common.h>
+#include <rte_cycles.h>
+#include <rte_eal.h>
+#include <rte_ethdev.h>
+#include <rte_ether.h>
+#include <rte_ip.h>
+#include <rte_lcore.h>
+#include <rte_malloc.h>
+#include <rte_mbuf.h>
+#include <rte_vect.h>
 
 #include <algorithm>
 #include <array>
@@ -108,6 +118,8 @@ static volatile int rx_ready = 0;
 static volatile int rx_done = 0;
 static volatile int tx_done = 0;
 
+bool is_dbg = false; 
+
 std::mt19937 g(0);
 std::exponential_distribution<float> exp_dist(1.0 / (3095 * 10.0));
 std::uniform_int_distribution<> bimodal_dist(1, 100);
@@ -162,6 +174,8 @@ static void print_usage(const char* program_name) {
       "  --timestamp-offset: Specify the packet offset to place the timestamp\n"
       "                      on (default: %d).\n"
       "  --distribution: Specify the distribution to use for packet cycles.\n"
+      "  --cycles: Specify the number of work cycles per packet (overrides\n"
+      "            distribution). Use 0 for minimal work to measure max throughput.\n"
       "  --poisson: Use a poisson distribution for packet transmission.\n",
       program_name, DEFAULT_CORE_ID, DEFAULT_NB_QUEUES, DEFAULT_HIST_OFFSET,
       DEFAULT_HIST_LEN, DEFAULT_STATS_DELAY, enso::kDefaultRttOffset);
@@ -181,6 +195,7 @@ static void print_usage(const char* program_name) {
 #define CMD_OPT_PCIE_ADDR "pcie-addr"
 #define CMD_OPT_TIMESTAMP_OFFSET "timestamp-offset"
 #define CMD_OPT_DISTRIBUTION "distribution"
+#define CMD_OPT_CYCLES "cycles"
 #define CMD_OPT_POISSON "poisson"
 
 // Map long options to short options.
@@ -199,6 +214,7 @@ enum {
   CMD_OPT_PCIE_ADDR_NUM,
   CMD_OPT_TIMESTAMP_OFFSET_NUM,
   CMD_OPT_DISTRIBUTION_NUM,
+  CMD_OPT_CYCLES_NUM,
   CMD_OPT_POISSON_NUM
 };
 
@@ -220,6 +236,7 @@ static const struct option long_options[] = {
     {CMD_OPT_TIMESTAMP_OFFSET, required_argument, NULL,
      CMD_OPT_TIMESTAMP_OFFSET_NUM},
     {CMD_OPT_DISTRIBUTION, required_argument, NULL, CMD_OPT_DISTRIBUTION_NUM},
+    {CMD_OPT_CYCLES, required_argument, NULL, CMD_OPT_CYCLES_NUM},
     {CMD_OPT_POISSON, no_argument, NULL, CMD_OPT_POISSON_NUM},
     {0, 0, 0, 0}};
 
@@ -242,6 +259,8 @@ struct parsed_args_t {
   std::string pcie_addr;
   uint8_t timestamp_offset;
   std::string distribution;
+  uint64_t cycles;
+  bool cycles_specified;
   bool poisson;
 };
 
@@ -261,6 +280,8 @@ static int parse_args(int argc, char** argv,
   parsed_args.rtt_hist_len = DEFAULT_HIST_LEN;
   parsed_args.stats_delay = DEFAULT_STATS_DELAY;
   parsed_args.timestamp_offset = enso::kDefaultRttOffset;
+  parsed_args.cycles = 0;
+  parsed_args.cycles_specified = false;
   parsed_args.poisson = false;
 
   while ((opt = getopt_long(argc, argv, short_options, long_options,
@@ -314,6 +335,10 @@ static int parse_args(int argc, char** argv,
       }
       case CMD_OPT_DISTRIBUTION_NUM:
         parsed_args.distribution = optarg;
+        break;
+      case CMD_OPT_CYCLES_NUM:
+        parsed_args.cycles = atoll(optarg);
+        parsed_args.cycles_specified = true;
         break;
       case CMD_OPT_POISSON_NUM:
         parsed_args.poisson = true;
@@ -441,6 +466,8 @@ struct PcapHandlerContext {
   uint32_t hugepage_offset;
   pcap_t* pcap;
   std::string distribution;
+  uint64_t cycles;
+  bool cycles_specified;
   bool poisson;
 };
 
@@ -547,12 +574,15 @@ void pcap_pkt_handler(u_char* user, const struct pcap_pkthdr* pkt_hdr,
   }
 
   uint64_t cycles = 0;
-  if (context->distribution == "exponential")
+  if (context->cycles_specified) {
+    cycles = context->cycles;
+  } else if (context->distribution == "exponential") {
     cycles = exp_dist(g);
-  else if (context->distribution == "constant")
+  } else if (context->distribution == "constant") {
     cycles = 10 * 3095;
-  else if (context->distribution == "bimodal")
+  } else if (context->distribution == "bimodal") {
     cycles = (bimodal_dist(g) <= 10 ? 55 : 5) * 3095;
+  }
   enso::set_pkt_cycles(pkt_bytes, cycles);
 
   if (nb_flits > context->free_flits) {
@@ -588,6 +618,7 @@ void pcap_pkt_handler(u_char* user, const struct pcap_pkthdr* pkt_hdr,
 inline uint64_t receive_pkts(const struct RxArgs& rx_args,
                              struct RxStats& rx_stats) {
   uint64_t nb_pkts = 0;
+//   rte_eth_stats_get()
 #ifdef IGNORE_RX
   (void)rx_args;
   (void)rx_stats;
@@ -692,6 +723,7 @@ inline void reclaim_all_buffers(struct TxArgs& tx_args) {
 }
 
 int main(int argc, char** argv) {
+    // if(is_dbg) printf("++ in ensogen main\n"); 
   struct parsed_args_t parsed_args;
   int ret = parse_args(argc, argv, parsed_args);
   if (ret) {
@@ -715,6 +747,7 @@ int main(int argc, char** argv) {
     }
     uint16_t bdf = (bus << 8) | (dev << 3) | (func & 0x7);
     enso::set_bdf(bdf);
+    // if(is_dbg) printf("++ bdf=%d\n", bdf); 
   }
 
   char errbuf[PCAP_ERRBUF_SIZE];
@@ -730,6 +763,8 @@ int main(int argc, char** argv) {
   context.hugepage_offset = HUGEPAGE_SIZE;
   context.pcap = pcap;
   context.distribution = parsed_args.distribution;
+  context.cycles = parsed_args.cycles;
+  context.cycles_specified = parsed_args.cycles_specified;
   context.poisson = parsed_args.poisson;
   std::vector<EnsoPipe>& enso_pipes = context.enso_pipes;
 
@@ -739,11 +774,13 @@ int main(int argc, char** argv) {
               << std::endl;
     return 3;
   }
+  if(is_dbg) printf("++ successfully read pcap!\n"); 
 
   // For small pcaps we copy the same packets over the remaining of the
   // buffer. This reduces the number of transfers that we need to issue.
   if ((enso_pipes.size() == 1) &&
       (enso_pipes.front().length < BUFFER_SIZE / 2)) {
+    if(is_dbg) printf("++ small pcap; 1 enso_pipe case\n"); 
     EnsoPipe& buffer = enso_pipes.front();
     uint32_t original_buf_length = buffer.length;
     uint32_t original_good_bytes = buffer.good_bytes;
@@ -760,6 +797,7 @@ int main(int argc, char** argv) {
   uint64_t total_bytes_in_buffers = 0;
   uint64_t total_good_bytes_in_buffers = 0;
   for (auto& buffer : enso_pipes) {
+    if(is_dbg) printf("++ loop: checking enso pipe\n"); 
     total_pkts_in_buffers += buffer.nb_pkts;
     total_bytes_in_buffers += buffer.length;
     total_good_bytes_in_buffers += buffer.good_bytes;
@@ -773,6 +811,7 @@ int main(int argc, char** argv) {
   uint64_t total_good_bytes_to_send;
   uint64_t pkts_in_last_buffer = 0;
   if (parsed_args.nb_pkts > 0) {
+    if(is_dbg) printf("++ parsed_args.nb_pkts case\n"); 
     uint64_t nb_pkts_remaining = parsed_args.nb_pkts % total_pkts_in_buffers;
     uint64_t nb_full_iters = parsed_args.nb_pkts / total_pkts_in_buffers;
 
@@ -787,6 +826,7 @@ int main(int argc, char** argv) {
       if (nb_pkts_remaining < buffer.nb_pkts) {
         uint8_t* pkt = buffer.buf;
         while (nb_pkts_remaining > 0) {
+            if(is_dbg) printf("++ loop: nb_pkts_remaining > 0\n"); 
           uint16_t pkt_len = enso::get_pkt_len(pkt);
           uint16_t nb_flits = (pkt_len - 1) / 64 + 1;
 
@@ -826,14 +866,18 @@ int main(int argc, char** argv) {
   // When using single_core we use the same thread for RX and TX, otherwise we
   // launch separate threads for RX and TX.
   if (!parsed_args.single_core) {
+    if(is_dbg) printf("++ NOT single core | starting rx_thread\n"); 
     std::thread rx_thread = std::thread([&parsed_args, &rx_stats] {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      if(is_dbg) printf("++ NOT single core 2 | done sleeping\n"); 
 
       std::vector<int> socket_fds;
 
       int socket_fd = 0;
       for (uint32_t i = 0; i < parsed_args.nb_queues; ++i) {
+        if(is_dbg) printf("++ loop through queues: i=%d | nb_queues=%d\n", i, parsed_args.nb_queues); 
         socket_fd = enso::socket(AF_INET, SOCK_DGRAM, 0, true);
+        if(is_dbg) printf("++ created socket\n"); 
 
         if (socket_fd == -1) {
           std::cerr << "Problem creating socket (" << errno
@@ -842,8 +886,10 @@ int main(int argc, char** argv) {
         }
 
         socket_fds.push_back(socket_fd);
+        if(is_dbg) printf("++ added socket\n"); 
       }
 
+        if(is_dbg) printf("++ enable params\n"); 
       enso::enable_device_round_robin(socket_fd);
       if (parsed_args.poisson) {
         enso::enable_per_packet_rate_limit(socket_fd);
@@ -852,6 +898,7 @@ int main(int argc, char** argv) {
                                        parsed_args.rate_den);
       }
 
+        if(is_dbg) printf("++ enable rtt\n"); 
       if (parsed_args.enable_rtt) {
         std::cout << "Enabling timestamping" << std::endl;
         enso::enable_device_timestamp(socket_fd, parsed_args.timestamp_offset);
@@ -950,10 +997,13 @@ int main(int argc, char** argv) {
       return 7;
     }
 
+    if(is_dbg) std::cout << "!! from ensogen: rx_thread=" << rx_thread.get_id() << std::endl; 
     threads.push_back(std::move(rx_thread));
+    if(is_dbg) std::cout << "!! from ensogen: tx_thread=" << tx_thread.get_id() << std::endl; 
     threads.push_back(std::move(tx_thread));
-
+    if(is_dbg) printf("threads size: %ld\n", (uint64_t)threads.size()); 
   } else {
+    if(is_dbg) printf("++ YES single core\n"); 
     // Send and receive packets within the same thread.
     std::thread rx_tx_thread = std::thread(
         [&parsed_args, &rx_stats, total_bytes_to_send, total_good_bytes_to_send,
@@ -1045,8 +1095,13 @@ int main(int argc, char** argv) {
       std::cerr << "Error setting CPU affinity for RX thread." << std::endl;
       return 6;
     }
-
+    if(is_dbg) std::cout << "!! from ensogen: rx_tx_thread=" << rx_tx_thread.get_id() << std::endl; 
     threads.push_back(std::move(rx_tx_thread));
+  }
+
+  printf("!! from ensogen: thread ids | n=%ld\n", threads.size()); 
+  for(size_t i = 0; i < threads.size(); i++) {
+    std::cout << threads[i].get_id() << std::endl; 
   }
 
   // Write header to save file.
@@ -1184,7 +1239,9 @@ int main(int argc, char** argv) {
     }
   }
 
+  printf("!!from ensogen: joining\n"); 
   for (auto& thread : threads) {
+    std::cout << thread.get_id() << std::endl;
     thread.join();
   }
 

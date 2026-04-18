@@ -123,7 +123,8 @@ inline void set_pkt_delay(const uint8_t* pkt, uint32_t delay) {
  */
 inline void set_pkt_cycles(const uint8_t* pkt, uint64_t cycles) {
     // printf("from Ensō: set cycles=%ld", cycles); 
-    // first byte of payload: 4 (Ethernet header) + 20 (IP header) + 8 (UDP header) = 42.  
+    // first byte of payload: 4 (Ethernet header) + 20 (IP header) + 8 (UDP header) = 42. 
+  *((uint64_t*)(pkt)) = htobe64(0);
   *((uint64_t*)(pkt+42)) = htobe64(cycles);
 }
 
@@ -134,9 +135,9 @@ inline void set_pkt_cycles(const uint8_t* pkt, uint64_t cycles) {
  * @return Number of cycles to wait.
  */
 inline uint64_t get_pkt_cycles(const uint8_t* pkt) {
-  uint64_t cycles = *((uint64_t*)(pkt+42));
+  uint64_t cycles = *((uint64_t*)(pkt));
     // printf("from Ensō: get cycles=%ld", cycles); 
-  return be64toh(cycles);
+  return be64toh(cycles+42);
 }
 
 constexpr uint16_t be_to_le_16(const uint16_t le) {

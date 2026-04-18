@@ -48,7 +48,8 @@
 #include <vector>
 
 constexpr uint32_t kMaxPktSize = 1518;
-constexpr char kDstMac[] = "B8:59:9F:0B:3B:D8";
+// constexpr char kDstMac[] = "B8:59:9F:0B:3B:D8";
+constexpr char kDstMac[] = "aa:aa:aa:aa:aa:aa";
 constexpr char kSrcMac[] = "bb:bb:bb:bb:bb:bb";
 
 static constexpr uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {

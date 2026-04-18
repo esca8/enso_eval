@@ -80,7 +80,7 @@
 // packets. The following defines the maximum number of times that we can try to
 // receive packets in a row while getting no packet back. Once this happens we
 // assume that we are no longer receiving packets and can stop trying.
-#define ITER_NO_PKT_THRESH (1 << 28)
+#define ITER_NO_PKT_THRESH (1ULL << 28)
 
 // Default core ID to run.
 #define DEFAULT_CORE_ID 0
@@ -197,6 +197,7 @@ static void print_usage(const char* program_name) {
 #define CMD_OPT_DISTRIBUTION "distribution"
 #define CMD_OPT_CYCLES "cycles"
 #define CMD_OPT_POISSON "poisson"
+#define CMD_OPT_MEAN_SERVICE "mean-service-us"
 
 // Map long options to short options.
 enum {

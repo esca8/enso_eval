@@ -23,6 +23,15 @@ from enso.enso_nic import EnsoNic
 ETHERNET_OVERHEAD = 20 + 4  # Includes CRC.
 
 
+def throughput_to_rate_frac(throughput_bps: float, mean_pkt_size: int) -> Fraction:
+    """Convert throughput (bps) and packet size to hardware rate numerator/denominator."""
+    bits_per_pkt = (mean_pkt_size + ETHERNET_OVERHEAD) * 8
+    pkts_per_sec = throughput_bps / bits_per_pkt
+    flits_per_pkt = math.ceil(mean_pkt_size / 64)
+    hardware_rate = pkts_per_sec * flits_per_pkt / FPGA_RATELIMIT_CLOCK
+    return Fraction(hardware_rate).limit_denominator(1000)
+
+
 class EnsoGenStats:
     def __init__(self, file_name: str) -> None:
         self.stats = defaultdict(list)
@@ -97,10 +106,14 @@ class EnsoGen(Pktgen):
         pcie_addr: Optional[str] = None,
         log_file: Union[bool, TextIO] = False,
         check_tx_rate=False,
+        timestamp_offset: Optional[int] = None,
+        dst_start: int = 0,
     ) -> None:
         super().__init__()
+        self.dst_start = dst_start
 
         self.nic = nic
+        self.timestamp_offset = timestamp_offset
         self.queues = queues
 
         self._pcap_path = None
@@ -128,7 +141,7 @@ class EnsoGen(Pktgen):
         self.clean_stats()
 
     def set_params(self, pkt_size: int, nb_src: int, nb_dst: int, pps: int) -> None:
-        dst_start = 0        
+        dst_start = self.dst_start
         pcap_name = f"{pkt_size}_{nb_src}_{nb_dst}_{dst_start}_{pps}.pcap"
 
         remote_dir_path = Path(self.nic.enso_path)
@@ -163,11 +176,8 @@ class EnsoGen(Pktgen):
 
         bits_per_pkt = (self.mean_pcap_pkt_size + ETHERNET_OVERHEAD) * 8
         pkts_per_sec = throughput / bits_per_pkt
-        flits_per_pkt = math.ceil(self.mean_pcap_pkt_size / 64)
 
-        hardware_rate = pkts_per_sec * flits_per_pkt / FPGA_RATELIMIT_CLOCK
-
-        rate_frac = Fraction(hardware_rate).limit_denominator(1000)
+        rate_frac = throughput_to_rate_frac(throughput, self.mean_pcap_pkt_size)
 
         self.current_throughput = throughput
         self.current_goodput = pkts_per_sec * self.mean_pcap_pkt_size * 8
@@ -221,6 +231,9 @@ class EnsoGen(Pktgen):
 
         if self.pcie_addr is not None:
             command += f" --pcie-addr {self.pcie_addr}"
+
+        if self.timestamp_offset is not None:
+            command += f" --timestamp-offset {self.timestamp_offset}"
 
         print(f"\n== Ensogen cmd: {command}")
         

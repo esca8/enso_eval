@@ -28,8 +28,10 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
         print(f"export PKTGEN_HOSTNAME={PKTGEN_HOSTNAME}")
 
     PKTGEN_ENSO_EVAL_PATH = config["paths"]["pktgen_path"]
-    PKTGEN_ENSO_PATH = f"{PKTGEN_ENSO_EVAL_PATH}/enso"
+    # PKTGEN_ENSO_PATH = f"{PKTGEN_ENSO_EVAL_PATH}/enso_hermes"
+    PKTGEN_ENSO_PATH = f"/home/esther/enso_hermes"
     config["paths"]["pktgen_enso_path"] = PKTGEN_ENSO_PATH
+    print("setting pktgen_enso_path to ", PKTGEN_ENSO_PATH)
 
     if len(PKTGEN_ENSO_EVAL_PATH) == 0:
         raise RuntimeError(f"Must define paths.pktgen_path in {config_file}")
@@ -52,15 +54,19 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
     DUT_SHINKANSEN_PATH = f"{DUT_ENSO_EVAL_PATH}/shinkansen_sw"
     config["paths"]["dut_shinkansen_path"] = DUT_SHINKANSEN_PATH
 
+    # Use the Caladan path from config if specified, otherwise use default
+    DUT_CALADAN_PATH = config["paths"].get("dut_caladan_path", "caladan")
+
     if print_shell_vars:
         print(f"export DUT_ENSO_EVAL_PATH={DUT_ENSO_EVAL_PATH}")
         print(f"export DUT_ENSO_PATH={DUT_ENSO_PATH}")
         print(f"export DUT_HERMES_PATH={DUT_HERMES_PATH}")
+        print(f"export DUT_CALADAN_PATH={DUT_CALADAN_PATH}")
 
     RUN_ENSO_ECHO_CMD = f"sudo {DUT_ENSO_PATH}/build/software/examples/echo"
     config["paths"]["dut_enso_echo_cmd"] = RUN_ENSO_ECHO_CMD
 
-    RUN_HERMES_ECHO_EVENT_CMD = f"sudo {DUT_HERMES_PATH}/build/examples/echo_event"
+    RUN_HERMES_ECHO_EVENT_CMD = f"sudo {DUT_HERMES_PATH}/build/examples/echo_event_prefetch"
     config["paths"]["dut_hermes_echo_event_cmd"] = RUN_HERMES_ECHO_EVENT_CMD
 
     RUN_HERMES_BATCH_CMD = f"sudo {DUT_HERMES_PATH}/build/examples/batch_work"

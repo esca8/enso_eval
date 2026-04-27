@@ -1226,6 +1226,8 @@ def plot_maglev_ddio(data_dir: Path, dest_dir: Path, opts: dict) -> None:
         show_eth_line_on_legend=False,
     )
 
+def gbps_to_pps(x):
+    return round(x / (8 * (64 + 20)) * 1e3, 2)
 
 def _generic_subplot_rtt_vs_load(
     ax,
@@ -1236,12 +1238,13 @@ def _generic_subplot_rtt_vs_load(
     plot_p99=True,
     plot_p99_9=False,
     verbose=False,
-) -> bool:
+) -> int:
     loads = set()
 
     valid_data = False  # Whether we have any data to plot.
-
+    print(f"filter={data_filter}")
     for config_name, (label, base_file, csv_file_pattern) in configs.items():
+        print(f"loop: config_name={config_name}, label={label}, base_file={base_file}, csv_file_pattern={csv_file_pattern}")
         p50s = []
         p99s = []
         p99_9s = []
@@ -1250,30 +1253,33 @@ def _generic_subplot_rtt_vs_load(
 
         throughput_by_load = defaultdict(list)
         base_file_path = data_dir / base_file
-        
-        print(base_file_path)
-        
-
+                
         if not base_file_path.exists():
             continue
         
         print(base_file_path)
 
         with open(base_file_path, newline="") as f:
+            print(f"opened file: {base_file_path}")
             rd = csv.DictReader(f)
             for row in rd:
+                print(f"row: {row}")
                 if filter_row(row, data_filter[config_name]):
                     continue
+                print("adding row.")
   
-                load = int(row["load"])
+                load = float(row["load"])  #upd
                 throughput_gbps = float(row["throughput"]) / 1e9
                 throughput_by_load[load].append(throughput_gbps)
                 loads.add(load)
-
+        print("!!! paper_plots | _generic_subplot_rtt_vs_load: finished loop")
+        print(f"loads: {loads}")
+        loads_mpps = []
         for load in sorted(loads):
             print(f"load: {load}")
             csv_file = csv_file_pattern.replace("{load}", str(load))
             file_path = data_dir / csv_file
+            print(f"file_path={file_path}")
             if not file_path.exists():
                 continue
 
@@ -1306,6 +1312,7 @@ def _generic_subplot_rtt_vs_load(
             p50s.append(p50)
             p99s.append(p99)
             p99_9s.append(p99_9)
+            loads_mpps.append(gbps_to_pps(load/1e9))
 
         if verbose:
             print(label)
@@ -1313,52 +1320,241 @@ def _generic_subplot_rtt_vs_load(
                 print("tpt:", tpt, "mean:", mean, "p50:", p50, "p99:", p99)
             print("")
 
+        print("done looping")
+
         # Filter out zero throughput (that means that there were packet drops).
         means = [m for m, t in zip(means, throughputs) if t > 0]
         p50s = [p for p, t in zip(p50s, throughputs) if t > 0]
         p99s = [p for p, t in zip(p99s, throughputs) if t > 0]
         p99_9s = [p for p, t in zip(p99_9s, throughputs) if t > 0]
+        loads_mpps_pkt_drops = [p for p, t in zip(loads_mpps, throughputs) if t == 0.0]
         throughputs = [t for t in throughputs if t > 0]
+        loads_mpps = [p for p, t in zip(loads_mpps, throughputs) if t > 0]
+
+        print("done filtering")
+        if(len(loads_mpps_pkt_drops) > 0): 
+            print(f"WARNING: there were packet drops for loads={loads_mpps_pkt_drops}")
+        print(f"means={means}")
+        print(f"p50s={p50s}")
+        print(f"p99s={p99s}")
+        print(f"p99_9s={p99_9s}")
+        print(f"throughputs={throughputs}")
+        print(f"loads={loads}")
+        # print(f"loads_mpps={loads_mpps}")
 
         if len(throughputs) == 0:
+            print("throughputs 0")
             continue
 
         if plot_p99_9:
+            print("plot_p99_9")
             valid_data = True
             ax.plot(
-                throughputs,
+                loads_mpps,
                 p99_9s,
                 linewidth=linewidth,
                 label=f"{label} 99.9\\textsuperscript{{th}} pctl.",
             )
         if plot_p99:
+            print("plot_p99")
             valid_data = True
             ax.plot(
-                throughputs,
+                loads_mpps,
                 p99s,
                 linewidth=linewidth,
                 label=f"{label} 99\\textsuperscript{{th}} pctl.",
             )
         if plot_p50:
+            print("plot_p50")
             valid_data = True
             ax.plot(
-                throughputs,
+                loads_mpps,
                 p50s,
                 linewidth=linewidth,
                 label=f"{label} 50\\textsuperscript{{th}} pctl.",
             )
 
     if not valid_data:
-        return False
+        return -1
 
-    ax.set_ylim(0, 50)
+    ax.set_ylim(0, 150)
     ax.tick_params("y", length=0)
     ax.tick_params("x", length=0)
 
-    ax.set_xlabel("Offered load (Gbps)")
+    ax.set_xlabel("Offered load (Mpps)")
     ax.set_ylabel(r"Latency ({\textmu}s)")
 
-    return True
+    return max(p99s)
+
+def _generic_subplot_rtt_vs_uthreads_vs_load(
+    ax,
+    data_dir: Path,
+    configs: dict[str, tuple[str, str, str]],
+    data_filter: dict[str, dict[str, str]],
+    plot_p50=False,
+    plot_p99=True,
+    plot_p99_9=False,
+    verbose=False,
+) -> int:
+    loads = set()
+    nb_uthreads_set = set()
+
+    valid_data = -1  # Whether we have any data to plot.
+    print(f"filter={data_filter}")
+    for config_name, (label, base_file, csv_file_pattern) in configs.items():
+        print(f"loop: config_name={config_name}, label={label}, base_file={base_file}, csv_file_pattern={csv_file_pattern}")
+        p50s = {}
+        p99s = {}
+        p99_9s = {}
+        means = []
+        throughputs = []
+
+        throughput_by_load = defaultdict(list)
+        base_file_path = data_dir / base_file
+                
+        if not base_file_path.exists():
+            continue
+        
+        print(base_file_path)
+
+        with open(base_file_path, newline="") as f:
+            print(f"opened file: {base_file_path}")
+            rd = csv.DictReader(f)
+            for row in rd:
+                print(f"row: {row}")
+                if filter_row(row, data_filter[config_name]):
+                    continue
+                print("adding row.")
+  
+                load = float(row["load"])  #upd
+                nb_uthreads = float(row["nb_uthreads"])  #upd
+                throughput_gbps = float(row["throughput"]) / 1e9
+                throughput_by_load[load].append(throughput_gbps)
+                loads.add(load)
+                nb_uthreads_set.add(nb_uthreads)
+        print("!!! paper_plots | _generic_subplot_rtt_vs_load: finished loop")
+        print(f"loads: {loads}")
+        print(f"nb_uthreads: {nb_uthreads}")
+
+        loads_mpps = [gbps_to_pps(load/1e9) for load in sorted(loads)]
+        for nb_uthreads in sorted(nb_uthreads_set):
+            nb_uthreads = int(nb_uthreads)
+            p50s_curr = []
+            p99s_curr = []
+            p99_9s_curr = []
+            for load in sorted(loads):
+                print(f"load: {load} | nb_uthreads: {nb_uthreads}")
+                csv_file = csv_file_pattern.replace("{load}", str(load)).replace("{nb_uthreads}", str(nb_uthreads))
+                file_path = data_dir / csv_file
+                print(f"file_path={file_path}")
+                if not file_path.exists():
+                    continue
+
+                throughput = statistics.median(throughput_by_load[load])
+                throughputs.append(throughput)
+                data = np.loadtxt(data_dir / csv_file, delimiter=",")
+                x = data[:, 0]  # Bins
+                y = data[:, 1]  # Number of elements in each bin.
+
+                # Sort by bins.
+                order = x.argsort()
+                x = x[order]
+                y = y[order]
+
+                # Normalize counters.
+                y /= y.sum()
+
+                mean = np.sum(x * y) / 1e3
+                means.append(mean)
+
+                cumsum_y = np.cumsum(y)
+
+                # Convert from ns to us.
+                x /= 1e3
+
+                p50 = x[np.searchsorted(cumsum_y, 0.5)]
+                p99 = x[np.searchsorted(cumsum_y, 0.99)]
+                p99_9 = x[np.searchsorted(cumsum_y, 0.999)]
+
+                p50s_curr.append(p50)
+                p99s_curr.append(p99)
+                p99_9s_curr.append(p99_9)
+            p50s[nb_uthreads] = p50s_curr
+            p99s[nb_uthreads] = p99s_curr
+            p99_9s[nb_uthreads] = p99_9s_curr
+
+        if verbose:
+            print(label)
+            for tpt, mean, p50, p99 in zip(throughputs, means, p50s, p99s):
+                print("tpt:", tpt, "mean:", mean, "p50:", p50, "p99:", p99)
+            print("")
+
+        print("done looping")
+
+        # # Filter out zero throughput (that means that there were packet drops).
+        # means = [m for m, t in zip(means, throughputs) if t > 0]
+        # p50s = [p for p, t in zip(p50s, throughputs) if t > 0]
+        # p99s = [p for p, t in zip(p99s, throughputs) if t > 0]
+        # p99_9s = [p for p, t in zip(p99_9s, throughputs) if t > 0]
+        # loads_mpps_pkt_drops = [p for p, t in zip(loads_mpps, throughputs) if t == 0.0]
+        # throughputs = [t for t in throughputs if t > 0]
+        # loads_mpps = [p for p, t in zip(loads_mpps, throughputs) if t > 0]
+
+        # print("done filtering")
+        # if(len(loads_mpps_pkt_drops) > 0): 
+        #     print(f"WARNING: there were packet drops for loads={loads_mpps_pkt_drops}")
+        print(f"means={means}")
+        print(f"p50s={p50s}")
+        print(f"p99s={p99s}")
+        print(f"p99_9s={p99_9s}")
+        print(f"throughputs={throughputs}")
+        print(f"loads={loads}")
+        # print(f"loads_mpps={loads_mpps}")
+
+        if len(throughputs) == 0:
+            print("throughputs 0")
+            continue
+
+        if plot_p99_9:
+            print("plot_p99_9")
+            ax.plot(
+                loads_mpps,
+                p99_9s,
+                linewidth=linewidth,
+                label=f"{label} 99.9\\textsuperscript{{th}} pctl.",
+            )
+        if plot_p99:
+            print("plot_p99")
+            for k, v in p99s.items():
+                print(f"k={k},v={v}")
+                ax.plot(
+                    loads_mpps,
+                    v,
+                    linewidth=linewidth,
+                    label=f"p99: {k} uthreads",
+                )
+        if plot_p50:
+            print("plot_p50")
+            for k, v in p50s.items():
+                print(f"k={k},v={v}")
+                ax.plot(
+                    loads_mpps,
+                    v,
+                    linewidth=linewidth,
+                    label=f"p50: {k} uthreads",
+                )
+
+    if not valid_data:
+        return -1
+
+    ax.set_ylim(0, 20)
+    ax.tick_params("y", length=0)
+    ax.tick_params("x", length=0)
+
+    ax.set_xlabel("Offered load (Mpps)")
+    ax.set_ylabel(r"Latency ({\textmu}s)")
+
+    return 20
 
 
 def plot_pcie_bw(data_dir: Path, dest_dir: Path, opts: dict) -> None:
@@ -1526,21 +1722,89 @@ def plot_rtt_vs_load_reactive_notif(
     data_dir: Path, dest_dir: Path, opts: dict
 ) -> None:
     fig_name = "rtt_vs_load_reactive_notif"
-    nb_cores = 1
-    q_per_uthread = 2
+    nb_cores = 14 #upd 1
+    q_per_uthread = 1 #upd 2
+ 
+    configs = {
+        "reactive_notif": (
+            "Hermes",
+            f"{FILE_SUFFIX}_hist.csv",
+            f"{FILE_SUFFIX}_hist-64_14_1_100__1_3100000_2_" + "{load}.csv",
+        ),
+        "caladan": (
+            "Caladan",
+            "caladan_hist.csv",
+            "caladan_hist-64_14_1_100__1_3100000_2_" + "{load}.csv",
+        ),
+    }
+    data_filter = {
+        "reactive_notif": {
+            "pkt_size": "64",
+            "queues_per_uthread": f"{q_per_uthread}",
+            "nb_cores": f"{nb_cores}",
+        },
+        "caladan": {
+            "pkt_size": "64",
+            "queues_per_uthread": f"{q_per_uthread}",
+            "nb_cores": f"{nb_cores}",
+        },
+    }
+
+    fig, ax = plt.subplots()
+    # fig.set_size_inches(width * 0.8, height * 0.6)
+    print(f"_generic_subplot_rtt_vs_load: configs={configs}")
+    valid_data = _generic_subplot_rtt_vs_load(
+        ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True, verbose=True
+        # ax, data_dir, configs, data_filter, plot_p99=True, verbose=True
+    )
+
+    if valid_data < 0:
+        print("invalid data")
+        return
+    
+    print(f"max p99={valid_data}")
+
+    plt.legend(bbox_to_anchor=(1, 1.05))
+
+    xticks = [0, 0.25, 0.50, 0.75, 1]   # for hermes_less_loads
+    yticks = np.arange(0, math.ceil(valid_data/20) * 20, 20) 
+    # yticks = [20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220]
+
+    fig.set_size_inches(width, height * 0.8 * valid_data / 200)
+
+    ax.set_xticks(xticks)
+    ax.set_yticks(yticks)
+    if talk:
+        ax.set_xticklabels([f"{x}" for x in xticks])
+        ax.set_yticklabels([f"{y}" for y in yticks])
+
+    fig.tight_layout(pad=tight_layout_pad)
+
+    plt.savefig(dest_dir / f"{fig_name}.pdf")
+    if opts.get("save_png", False):
+        plt.savefig(dest_dir / f"{fig_name}.png")
+
+
+def plot_rtt_vs_load_vs_uthreads_reactive_notif(
+    data_dir: Path, dest_dir: Path, opts: dict
+) -> None:
+    fig_name = "rtt_vs_load_vs_uthreads_reactive_notif"
+    nb_cores = 14 #upd 1
+    q_per_uthread = 1 #upd 2
  
     configs = {
         "reactive_notif": (
             "Reactive",
             f"{FILE_SUFFIX}_hist.csv",
-            f"{FILE_SUFFIX}_hist-64_{nb_cores}_{q_per_uthread}_3100000_" + "{load}.csv",
+            # f"{FILE_SUFFIX}_hist-64_{nb_cores}_{q_per_uthread}_3100000_" + "{load}.csv",
+            f"{FILE_SUFFIX}_hist-64_14_1_" + "{nb_uthreads}" + "__1_3100000_2_" + "{load}.csv",
         ),
-        "notif_per_pkt": (
-            "Per packet",
-            f"{FILE_SUFFIX}_notif_per_pkt_hist.csv",
-            f"{FILE_SUFFIX}_notif_per_pkt_hist-64_{nb_cores}_{q_per_uthread}_3100000_"
-            + "{load}.csv",
-        ),
+        # "notif_per_pkt": (
+        #     "Per packet",
+        #     f"{FILE_SUFFIX}_notif_per_pkt_hist.csv",
+        #     f"{FILE_SUFFIX}_notif_per_pkt_hist-64_{nb_cores}_{q_per_uthread}_3100000_"
+        #     + "{load}.csv",
+        # ),
     }
     data_filter = {
         "reactive_notif": {
@@ -1557,21 +1821,25 @@ def plot_rtt_vs_load_reactive_notif(
 
     fig, ax = plt.subplots()
     # fig.set_size_inches(width * 0.8, height * 0.6)
-    fig.set_size_inches(width, height * 0.7)
-
-    valid_data = _generic_subplot_rtt_vs_load(
-        ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
+    print(f"_generic_subplot_rtt_vs_uthreads_vs_load: configs={configs}")
+    valid_data = _generic_subplot_rtt_vs_uthreads_vs_load(
+        ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True, verbose=True
+        # ax, data_dir, configs, data_filter, plot_p99=True, verbose=True
     )
-    
 
-    if not valid_data:
+    if valid_data < 0:
         print("invalid data")
         return
+    
+    print(f"max p99={valid_data}")
 
     plt.legend(bbox_to_anchor=(1, 1.05))
 
-    xticks = [0, 25, 50, 75, 100]
-    yticks = [0, 10, 20, 30, 40, 50]
+    xticks = [0, 0.25, 0.50, 0.75, 1]   # for hermes_less_loads
+    # yticks = np.arange(0, math.ceil(valid_data/20) * 20, 20) 
+    yticks = [0, 5, 10, 15, 20]
+
+    fig.set_size_inches(width*3, height)
 
     ax.set_xticks(xticks)
     ax.set_yticks(yticks)
@@ -1579,7 +1847,7 @@ def plot_rtt_vs_load_reactive_notif(
         ax.set_xticklabels([f"{x}" for x in xticks])
         ax.set_yticklabels([f"{y}" for y in yticks])
 
-    fig.tight_layout(pad=tight_layout_pad)
+    # fig.tight_layout(pad=tight_layout_pad)
 
     plt.savefig(dest_dir / f"{fig_name}.pdf")
     if opts.get("save_png", False):
@@ -1640,7 +1908,7 @@ def plot_rtt_vs_load_pref_notif(
         ax, data_dir, configs, data_filter, plot_p50=True, plot_p99=True
     )
 
-    if not valid_data:
+    if valid_data < 0:
         return
 
     plt.legend(bbox_to_anchor=(1, 1.05))
@@ -2216,6 +2484,7 @@ def main(data_dir, plot_dir, pick, png):
             plot_pcie_bw,
             plot_rtt_vs_load_reactive_notif,
             plot_rtt_vs_load_pref_notif,
+            plot_rtt_vs_load_vs_uthreads_reactive_notif,
             plot_rate_vs_nb_pipes,
             plot_mica_throughput,
             plot_mica_latency,

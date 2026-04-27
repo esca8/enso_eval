@@ -240,7 +240,8 @@ class Dut:
         pkt_size: int,
         max_throughput: int = 1_000_000_000,
         precision: int = 100_000_000,
-        warmup_duration: int = 5) -> int:
+        warmup_duration: int = 10) -> int:
+        print(f"warmup_duration: {warmup_duration}")
         if warmup_duration > 0:
             pps = max_throughput / ((pkt_size + 20) * 8)
             nb_pkts = int(pps * warmup_duration)
@@ -680,18 +681,18 @@ class HermesThroughputExperiment(Experiment):
 
         step_progress.update(task_id, visible=False)
 
-class HermesLatencyExperiment(Experiment):
+class LatencyExperiment(Experiment):
     def __init__(
         self,
         name: str,
         iterations: int,
         base_save_name: Path,
-        dut: HermesEchoDut,
+        dut: MultiCoreDut,
         pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_uthreads: list[int],
-        nb_apps:list[int],
+        nb_apps: list[int],
         queues_per_uthread: list[int],
         cpu_clocks: list[int],
         ddio_ways: list[int],
@@ -719,7 +720,6 @@ class HermesLatencyExperiment(Experiment):
         self.target_duration = target_duration
         self.dut = dut
         self.per_app = per_app
-        self.iter_nb = 0
         self.always_save = always_save
         self.distribution = distribution
         self.poisson = poisson
@@ -732,7 +732,7 @@ class HermesLatencyExperiment(Experiment):
         if not self.base_save_name.exists():
             with open(self.base_save_name, "w") as f:
                 f.write(throughput_header)
-    
+
     def _get_stem_save_file_name(
         self,
         pkt_size: int,
@@ -751,6 +751,20 @@ class HermesLatencyExperiment(Experiment):
     def _add_base_save_name(self, stem):
         return self.base_save_name.with_stem(stem)
 
+    def _download_dut_files(self, stem):
+        """Download DUT-side files after a run. Override for extra downloads."""
+        hostname = self.dut.get_hostname()
+        stats_save = self._add_base_save_name(stem + "-stats")
+        download_file(
+            hostname, "stats.csv", str(stats_save),
+            log_file=self.pktgen.log_file,
+        )
+        iokernel_stats_save = self._add_base_save_name(stem + "-iokernel_stats")
+        download_file(
+            hostname, "iokernel_stats.csv", str(iokernel_stats_save),
+            log_file=self.pktgen.log_file,
+        )
+
     def run(self, step_progress: Progress, current_iter: int) -> None:
         experiments = list(
             itertools.product(
@@ -767,8 +781,8 @@ class HermesLatencyExperiment(Experiment):
         task_total = len(experiments) * len(self.throughput_loads)
         task_id = step_progress.add_task(self.name, total=task_total)
 
-        for (pkt_size, 
-             cores,  
+        for (pkt_size,
+             cores,
              q_per_uthread,
              cpu_clock,
              ddio_way,
@@ -777,14 +791,10 @@ class HermesLatencyExperiment(Experiment):
             for i, load in enumerate(self.throughput_loads):
                 stem = self._get_stem_save_file_name(pkt_size, cores, q_per_uthread, uthreads, apps, ddio_way, cpu_clock, load)
                 save_file_name = self._add_base_save_name(stem)
-                batch_stats_save_file_name = self._add_base_save_name(stem + "-batch_stats")
-                stats_save_file_name = self._add_base_save_name(stem + "-stats")
-                iokernel_stats_save_file_name = self._add_base_save_name(stem + "-iokernel_stats")
-                mpstats_save_file_name = self._add_base_save_name(stem + "-mpstats")
 
                 exp_str = (
-                f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
-                f"{ddio_way},{uthreads},{apps},{load}"
+                    f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
+                    f"{ddio_way},{uthreads},{apps},{load}"
                 )
                 if save_file_name.exists():
                     console.log(f"[orange1]Skipping: {save_file_name}")
@@ -811,7 +821,7 @@ class HermesLatencyExperiment(Experiment):
                 self.dut.start(cores, uthreads, apps, q_per_uthread)
                 self.dut.wait_ready()
                 self.dut.warmup(self.pktgen, pkt_size, load)
- 
+
                 nb_pkts = int(pps * self.target_duration)
 
                 # Make sure RTT hist is enabled.
@@ -820,7 +830,7 @@ class HermesLatencyExperiment(Experiment):
 
                 self.pktgen.clean_stats()
 
-                self.pktgen.start(load, nb_pkts, distribution = self.distribution, poisson=self.poisson)
+                self.pktgen.start(load, nb_pkts, distribution=self.distribution, poisson=self.poisson)
 
                 save_file = True
 
@@ -838,7 +848,6 @@ class HermesLatencyExperiment(Experiment):
 
                 # Restore previous configuration.
                 self.pktgen.rtt_hist = og_rtt_hist
-                # self.pktgen.stats_delay = og_stats_delay
 
                 # Do not save if error occurred in EnsōGen. This includes
                 # not receiving all packets back, which indicates that the DUT
@@ -854,41 +863,15 @@ class HermesLatencyExperiment(Experiment):
                         "unreliable."
                     )
                 print(f"Saved to: {save_file_name}")
-                
+
                 download_file(
                     self.pktgen.nic.host_name,
                     self.pktgen.hist_file,
                     str(save_file_name),
                     log_file=self.pktgen.log_file,
                 )
-                
-                # download_file(
-                #     self.dut.nic.host_name,
-                #     "mpstat.log",
-                #     str(mpstats_save_file_name),
-                #     log_file=self.dut.log_file,
-                # )
-                
-                # download_file(
-                #     self.dut.nic.host_name,
-                #     "batch_stats.csv",
-                #     str(batch_stats_save_file_name),
-                #     log_file=self.dut.log_file,
-                # )
-                
-                download_file(
-                    self.dut.nic.host_name,
-                    "stats.csv",
-                    str(stats_save_file_name),
-                    log_file=self.dut.log_file,
-                )
-                
-                download_file(
-                    self.dut.nic.host_name,
-                    "iokernel_stats.csv",
-                    str(iokernel_stats_save_file_name),
-                    log_file=self.dut.log_file,
-                )
+
+                self._download_dut_files(stem)
 
                 with open(self.base_save_name, "a") as f:
                     f.write(f"{exp_str},{self.pktgen.get_rx_throughput()}\n")
@@ -896,6 +879,9 @@ class HermesLatencyExperiment(Experiment):
                 step_progress.update(task_id, advance=1)
 
         step_progress.update(task_id, visible=False)
+
+
+HermesLatencyExperiment = LatencyExperiment
 
 class MeasureDutExperiment(Experiment):
     def __init__(

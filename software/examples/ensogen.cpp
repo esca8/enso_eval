@@ -80,7 +80,11 @@
 // packets. The following defines the maximum number of times that we can try to
 // receive packets in a row while getting no packet back. Once this happens we
 // assume that we are no longer receiving packets and can stop trying.
+<<<<<<< Updated upstream
 #define ITER_NO_PKT_THRESH (1ULL << 28)
+=======
+#define ITER_NO_PKT_THRESH (1ULL << 30)
+>>>>>>> Stashed changes
 
 // Default core ID to run.
 #define DEFAULT_CORE_ID 0
@@ -216,7 +220,12 @@ enum {
   CMD_OPT_TIMESTAMP_OFFSET_NUM,
   CMD_OPT_DISTRIBUTION_NUM,
   CMD_OPT_CYCLES_NUM,
+<<<<<<< Updated upstream
   CMD_OPT_POISSON_NUM
+=======
+  CMD_OPT_POISSON_NUM,
+  CMD_OPT_MEAN_SERVICE_NUM
+>>>>>>> Stashed changes
 };
 
 static const char short_options[] = "";
@@ -239,6 +248,7 @@ static const struct option long_options[] = {
     {CMD_OPT_DISTRIBUTION, required_argument, NULL, CMD_OPT_DISTRIBUTION_NUM},
     {CMD_OPT_CYCLES, required_argument, NULL, CMD_OPT_CYCLES_NUM},
     {CMD_OPT_POISSON, no_argument, NULL, CMD_OPT_POISSON_NUM},
+    {CMD_OPT_MEAN_SERVICE, required_argument, NULL, CMD_OPT_MEAN_SERVICE_NUM},
     {0, 0, 0, 0}};
 
 struct parsed_args_t {
@@ -263,6 +273,7 @@ struct parsed_args_t {
   uint64_t cycles;
   bool cycles_specified;
   bool poisson;
+  float mean_service_us;
 };
 
 static int parse_args(int argc, char** argv,
@@ -284,6 +295,7 @@ static int parse_args(int argc, char** argv,
   parsed_args.cycles = 0;
   parsed_args.cycles_specified = false;
   parsed_args.poisson = false;
+  parsed_args.mean_service_us = 10.0;
 
   while ((opt = getopt_long(argc, argv, short_options, long_options,
                             &long_index)) != EOF) {
@@ -343,6 +355,9 @@ static int parse_args(int argc, char** argv,
         break;
       case CMD_OPT_POISSON_NUM:
         parsed_args.poisson = true;
+        break;
+      case CMD_OPT_MEAN_SERVICE_NUM:
+        parsed_args.mean_service_us = atof(optarg);
         break;
       default:
         return -1;
@@ -470,6 +485,7 @@ struct PcapHandlerContext {
   uint64_t cycles;
   bool cycles_specified;
   bool poisson;
+  float mean_service_us;
 };
 
 struct RxStats {
@@ -580,9 +596,16 @@ void pcap_pkt_handler(u_char* user, const struct pcap_pkthdr* pkt_hdr,
   } else if (context->distribution == "exponential") {
     cycles = exp_dist(g);
   } else if (context->distribution == "constant") {
+<<<<<<< Updated upstream
     cycles = 10 * 3095;
   } else if (context->distribution == "bimodal") {
     cycles = (bimodal_dist(g) <= 10 ? 55 : 5) * 3095;
+=======
+    cycles = (uint64_t)(context->mean_service_us * 3095);
+  } else if (context->distribution == "bimodal") {
+    cycles = (uint64_t)((bimodal_dist(g) <= 10 ? 5.5 : 0.5)
+             * context->mean_service_us * 3095);
+>>>>>>> Stashed changes
   }
   enso::set_pkt_cycles(pkt_bytes, cycles);
 
@@ -767,6 +790,9 @@ int main(int argc, char** argv) {
   context.cycles = parsed_args.cycles;
   context.cycles_specified = parsed_args.cycles_specified;
   context.poisson = parsed_args.poisson;
+  context.mean_service_us = parsed_args.mean_service_us;
+  exp_dist = std::exponential_distribution<float>(
+      1.0 / (3095.0 * parsed_args.mean_service_us));
   std::vector<EnsoPipe>& enso_pipes = context.enso_pipes;
 
   // Initialize packet buffers with packets read from pcap file.

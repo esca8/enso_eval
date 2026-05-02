@@ -137,6 +137,8 @@ class EnsoGen(Pktgen):
         self.check_tx_rate = check_tx_rate
 
         self.pktgen_cmd = None
+        self.mean_service_us = 0  # 0 = use C++ default (10µs)
+        self.cycles = 0
 
         self.clean_stats()
 
@@ -234,6 +236,12 @@ class EnsoGen(Pktgen):
 
         if self.timestamp_offset is not None:
             command += f" --timestamp-offset {self.timestamp_offset}"
+
+        if self.mean_service_us > 0:
+            command += f" --mean-service-us {self.mean_service_us}"
+
+        if self.cycles > 0:
+            command += f" --cycles {self.cycles}"
 
         print(f"\n== Ensogen cmd: {command}")
         

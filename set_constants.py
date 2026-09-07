@@ -29,7 +29,7 @@ def set_constants(config_file: Path, print_shell_vars: bool = False) -> dict:
 
     PKTGEN_ENSO_EVAL_PATH = config["paths"]["pktgen_path"]
     # PKTGEN_ENSO_PATH = f"{PKTGEN_ENSO_EVAL_PATH}/enso_hermes"
-    PKTGEN_ENSO_PATH = f"/home/esther/enso_hermes"
+    PKTGEN_ENSO_PATH = f"/home/esther/enso"
     config["paths"]["pktgen_enso_path"] = PKTGEN_ENSO_PATH
     print("setting pktgen_enso_path to ", PKTGEN_ENSO_PATH)
 

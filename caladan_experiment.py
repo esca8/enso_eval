@@ -1,69 +1,103 @@
 #!/usr/bin/env python3
-"""Caladan latency experiments using EnsōGen as the packet generator."""
+"""Trimmed, robust driver for the six "RTT vs. Load" Caladan latency experiments.
+
+This is the Caladan sibling of ``hermes_experiment.py`` and shares its
+attach-only philosophy. Like that script, it:
+
+  * never programs the FPGA bitstream (pktgen),
+  * never starts the JTAG / system-console,
+  * never runs ``sw_setup.sh`` / ``dut_setup``,
+  * never syncs remote repos,
+  * runs ONLY the six ``"Caladan RTT vs. Load (...)"`` experiments.
+
+The only real differences from the Hermes driver are the workload endpoints:
+
+  * The DUT runs Caladan instead of Hermes. Where Hermes launches
+    ``shinkansen_sw`` + ``echo_event_prefetch``, Caladan launches
+    ``iokerneld`` + ``loadgen`` (see ``CaladanEchoDut`` below).
+  * On the EnsōGen side, Caladan's server is ``192.168.1.1``, so dest IPs must
+    be ``192.168.1.<n>``. ``generate_synthetic_trace`` builds them as
+    ``ip(192, 168, dst_octet3, dst_start)``, so it is passed ``--dst-octet3 1``
+    (via ``EnsoGen(dst_octet3=1)``) plus a 4th-octet start of ``1`` (via
+    ``dst_start=1``); Hermes leaves both at ``0`` (``192.168.0.0``). The pktgen
+    NIC is at ``--pcie-addr 0000:17:00.0`` instead of Hermes' ``65:00.0``.
+
+It assumes the DUT and pktgen machines are already brought up by hand
+(Caladan built, pktgen bitstream loaded, hugepages mounted). It reuses the
+generic latency experiment from ``experiment.py`` verbatim and only replaces
+the DUT / NIC loaders with attach-only versions, mirroring
+``hermes_experiment.py``'s structure.
+
+Usage:
+    python3 caladan_experiment.py <data_dir> [-c config.toml] [-f <name filter>]
+"""
 
 import asyncio
-import sys
+import re
 import time
-
 from pathlib import Path
 from typing import Any, Optional, TextIO, Union
 
 import click
 
-from rich.console import Console
+from netexp.helpers import LocalHost, RemoteHost, get_host_from_hostname
 
-from netexp.helpers import (
-    LocalHost,
-    RemoteHost,
-    download_file,
-    get_host_from_hostname,
-)
-
-# Use enso_hermes Python modules instead of enso
-sys.path.insert(0, str(Path.home() / "Documents/summer25/enso_hermes/frontend"))
-
-from enso.ensogen import EnsoGen, ETHERNET_OVERHEAD, throughput_to_rate_frac
+from enso.ensogen import EnsoGen
 from enso.enso_nic import EnsoNic
-from enso.consts import FPGA_RATELIMIT_CLOCK
-
 from set_constants import set_constants
 
-# Shared classes and constants from the Hermes experiment file.
+# Reuse the heavy machinery from experiment.py unchanged. Importing the module
+# only defines classes/constants (its CLI is guarded by ``__main__``), so there
+# are no side effects. ``HermesLatencyExperiment`` is the generic RTT-vs-load
+# latency experiment (its DUT-side downloads go through ``dut.get_hostname()``,
+# so it works with any DUT); we alias it to its role name here.
 from experiment import (
     console,
-    update_remote_repos,
-    set_ddio_ways,
-    Dut,
     MultiCoreDut,
-    Experiment,
-    LatencyExperiment,
+    HermesLatencyExperiment as LatencyExperiment,
     ExperimentTracker,
     max_clock,
-    hermes_loads,
-    hermes_loads_gbps,
-    hermes_less_loads,
-    hermes_larger_loads,
-    hermes_small_loads,
-    hermes_large_loads,
 )
 
-caladan_loads_gbps = [0.134, 0.268, 0.537, 0.672, 0.746, 0.79, 0.814, 0.84, 0.85, 0.86, 0.87, 0.88,0.896]
+# Caladan saturates at a lower offered load than Hermes, so it gets its own
+# throughput sweep (Gbps) rather than reusing ``hermes_loads``.
+caladan_loads_gbps = [0.134, 0.268, 0.537, 0.672, 0.746, 0.79, 0.814, 0.84, 0.845]
+
 caladan_loads = [load * 1_000_000_000 for load in caladan_loads_gbps]
 
-DUT_CPU_FREQ_MHZ = 3095  # DUT CPU frequency in MHz (cycles per µs)
+# EnsōGen (packet generator) PCIe address for the Caladan setup. Unlike the
+# Hermes runs -- which use config["devices"]["enso_pktgen_pcie"] (65:00.0) --
+# the Caladan pktgen NIC is at 0000:17:00.0. Adjust here if the slot moves.
+CALADAN_PKTGEN_PCIE = "0000:17:00.0"
 
-caladan_service_times_us = [1, 2, 5, 10, 20]
+# Best-effort (BE) antagonist, opt-in via ``--batch <worker_spec>``. Run
+# colocated with loadgen under the same iokernel (antagonist.config uses
+# ``runtime_priority be``), so the iokernel gives loadgen (LC) cores first and
+# the antagonist gets the leftovers -- its throughput dips as LC load rises. It
+# reports its own throughput once per second (apps/*/stress.cc reporter thread
+# -> ``log_info("%f", ops/sec)``); we capture that log and attribute each sample
+# to the load window it falls in (see the batch-rates helpers below).
+BATCH_FAKEWORK = None               # worker_spec (arithmetic); None disables the antagonist
+BATCH_BIN = "apps/netbench/stress"   # SyntheticWorkerFactory
+BATCH_CONFIG = "antagonist.config"   # at the caladan root
+BATCH_THREADS = 20
+BATCH_N = 10
 
 
 # ---------------------------------------------------------------------------
-# Caladan DUT
+# Caladan DUT (attach-only): runs iokernel + loadgen over an existing SSH
+# connection. It plays the same role as HermesEchoDut (shinkansen + echo) and
+# is driven identically by the latency experiment -- start(), wait_ready(),
+# warmup(), stop(). No batch antagonist, no burst: just the RTT-vs-load app.
+#
+# iokernel binds the DUT NIC (pcie_device_addr) itself, so -- unlike Hermes --
+# there is no Ensō NIC to attach on the DUT.
 # ---------------------------------------------------------------------------
 
 class CaladanEchoDut(MultiCoreDut):
     def __init__(
         self,
-        iokernel_host: Union[LocalHost, RemoteHost],
-        synthetic_host: Union[LocalHost, RemoteHost],
+        host: Union[LocalHost, RemoteHost],
         pcie_device_addr: str,
         config: dict[str, Any],
         cpu_clock: int = 0,
@@ -71,39 +105,44 @@ class CaladanEchoDut(MultiCoreDut):
         server_config: Optional[str] = None,
         lc_fakework: str = "nop",
         batch_fakework: Optional[str] = None,
-        iokernel_log: Union[bool, TextIO] = False,
-        synthetic_log: Union[bool, TextIO] = False,
         batch_log: Union[bool, TextIO] = False,
-        batch_log_dir: Optional[Path] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(cpu_clock, pcie_device_addr, config=config, **kwargs)
 
-        self.iokernel_host = iokernel_host
-        self.synthetic_host = synthetic_host
-        self.hostname = getattr(iokernel_host, 'host', str(iokernel_host))
+        self._host = host
+        self.hostname = getattr(host, "host", str(host))
         self.caladan_path = caladan_path or config["paths"]["dut_caladan_path"]
-        self.server_config = server_config or f"{self.caladan_path}/server.config"
+        self.server_config = (
+            server_config or f"{self.caladan_path}/server.config"
+        )
         self.lc_fakework = lc_fakework
-        self.batch_fakework = batch_fakework
 
         self.iokernel_instance = None
         self.synthetic_instance = None
-        self.batch_instance = None
 
-        self.iokernel_log_file = iokernel_log
-        self.runtime_log_file = synthetic_log
-        # When batch_log_dir is set, start() opens a fresh per-phase log there
-        # (named batch_phase_NNNN.log) and stop() closes it. Otherwise
-        # self.batch_log_file is whatever the caller passed via batch_log
-        # (typically False) and is reused across phases.
-        self.batch_log_dir = batch_log_dir
+        # Best-effort antagonist (None = disabled). When set, start() launches
+        # `stress` colocated with loadgen and captures its per-second throughput
+        # log to batch_log_file; _stress_t0 is the wall-clock launch time used to
+        # anchor the log's runtime-relative timestamps.
+        self.batch_fakework = batch_fakework
         self.batch_log_file = batch_log
-        self.batch_phase_idx = 0
+        self.batch_instance = None
+        self._stress_t0 = None
+
+        # When True, per-load dut.start()/dut.stop() calls from the engine become
+        # no-ops so iokerneld + loadgen stay up across the whole sweep;
+        # CaladanLatencyExperiment.run() sets/clears it and does the real
+        # teardown. See start()/stop() below.
+        self._keep_alive = False
+
+        # The engine's own batch path (Hermes BATCH_RATE parsing) is unused --
+        # Caladan collects antagonist throughput itself (see above / stop()).
+        self.batch_work = False
 
     @property
     def host(self) -> Union[LocalHost, RemoteHost]:
-        return self.iokernel_host
+        return self._host
 
     def get_hostname(self) -> str:
         return self.hostname
@@ -113,89 +152,89 @@ class CaladanEchoDut(MultiCoreDut):
         queues_per_uthread: int = 1, application_id: int = 0,
         starting_core: int = 0,
     ) -> None:
-        if self.iokernel_instance is not None or self.synthetic_instance is not None:
-            raise RuntimeError("Caladan already running")
+        if (self.iokernel_instance is not None
+                or self.synthetic_instance is not None):
+            # Already running: idempotent so the engine's per-load dut.start()
+            # after the first is a no-op (iokerneld + loadgen launch only once).
+            return
 
-        print(f"Starting Caladan on {self.hostname}...")
-
-        # Start iokernel.
+        # iokernel: sudo <caladan>/iokerneld ias noht nobw nicpci <pcie>
         iokernel_cmd = (
             f"sudo {self.caladan_path}/iokerneld ias noht nobw"
-            f" nicpci 0000:17:00.0"
+            f" nicpci {self.pcie_device_addr}"
         )
-        print(f"\n== Starting iokernel: {iokernel_cmd}")
-
-        self.iokernel_instance = self.iokernel_host.run_command(
-            iokernel_cmd, pty=True, print_command=self.iokernel_log_file,
+        print("Running iokernel: ", iokernel_cmd)
+        self.iokernel_instance = self._host.run_command(
+            iokernel_cmd, pty=True, print_command=self.log_file,
         )
         self.iokernel_instance.watch(
             keyboard_int=self.stop,
-            stdout=self.iokernel_log_file,
-            stderr=self.iokernel_log_file,
+            stdout=self.log_file,
+            stderr=self.log_file,
             stop_pattern="running dataplane",
         )
-        print("Iokernel started")
+        print("Ran iokernel")
 
-        # Start loadgen spawner server.
+        # loadgen spawner server. --runtime_stat makes it emit stats.csv /
+        # iokernel_stats.csv on the DUT, which the experiment downloads.
         synthetic_cmd = (
             f"sudo {self.caladan_path}/apps/loadgen/target/release/loadgen"
             f" 192.168.1.1:80 --config {self.server_config}"
             f" --mode spawner-server --transport udp"
-            f" --num-spawners {nb_uthreads} --fakework {self.lc_fakework} --runtime_stat"
+            f" --fakework {self.lc_fakework} --runtime_stat"
         )
-        print(f"\n== Starting synthetic: {synthetic_cmd}")
-
-        self.synthetic_instance = self.synthetic_host.run_command(
-            synthetic_cmd, pty=True, print_command=self.runtime_log_file,
+        print("Running loadgen: ", synthetic_cmd)
+        self.synthetic_instance = self._host.run_command(
+            synthetic_cmd, pty=True, print_command=self.log_file,
         )
         self.synthetic_instance.watch(
             keyboard_int=self.stop,
-            stdout=self.runtime_log_file,
-            stderr=self.runtime_log_file,
-            stop_pattern="running spawner server",
+            stdout=self.log_file,
+            stderr=self.log_file,
+            stop_pattern="192.168.1.1:80",
         )
-        print("Synthetic app started")
+        print("Ran loadgen")
 
-        # Optionally start batch antagonist (best-effort).
+        # Optional best-effort antagonist, colocated under the same iokernel.
+        # _stress_t0 anchors its runtime-relative log timestamps to wall clock.
         if self.batch_fakework is not None:
-            if self.batch_log_dir is not None:
-                log_path = (self.batch_log_dir
-                            / f"batch_phase_{self.batch_phase_idx:04d}.log")
-                self.batch_log_file = open(log_path, "w", buffering=1)
-
+            self._stress_t0 = time.time()
             batch_cmd = (
-                f"sudo {self.caladan_path}/apps/bench/stress"
-                f" {self.caladan_path}/antagonist.config"
-                f" 14 100000 {self.batch_fakework}"
+                f"sudo {self.caladan_path}/{BATCH_BIN}"
+                f" {self.caladan_path}/{BATCH_CONFIG}"
+                f" {BATCH_THREADS} {BATCH_N} {self.batch_fakework}"
             )
-            print(f"\n== Starting batch: {batch_cmd}")
-
-            self.batch_instance = self.iokernel_host.run_command(
+            print("Running batch antagonist: ", batch_cmd)
+            self.batch_instance = self._host.run_command(
                 batch_cmd, pty=True, print_command=self.batch_log_file,
             )
-            self.batch_phase_idx += 1
-            time.sleep(1)
+            self.batch_instance.watch(
+                keyboard_int=self.stop,
+                stdout=self.batch_log_file,
+                stderr=self.batch_log_file,
+                stop_pattern=r"created thread \d+",
+            )
             if self.batch_instance.exit_status_ready():
-                print("WARNING: batch app has already exited!")
+                print("WARNING: batch antagonist has already exited!")
             else:
-                print("Batch app started")
+                print("Ran batch antagonist")
 
         time.sleep(2)
-
         if self.iokernel_instance.exit_status_ready():
             print("WARNING: iokernel has already exited!")
         if self.synthetic_instance.exit_status_ready():
-            print("WARNING: synthetic app has already exited!")
+            print("WARNING: loadgen has already exited!")
 
         self.running_nb_cores = nb_cores
         self.running_nb_uthreads = nb_uthreads
+        self.running_nb_apps = nb_apps
         self.running_queues_per_uthread = queues_per_uthread
         self.running_application_id = application_id
         self.running_starting_core = starting_core
-        self.running_nb_apps = nb_apps
 
     def restart(self) -> None:
-        if self.iokernel_instance is None or self.synthetic_instance is None:
+        if (self.iokernel_instance is None
+                or self.synthetic_instance is None):
             raise RuntimeError("DUT not running")
         self.stop()
         self.wait_stop()
@@ -210,44 +249,44 @@ class CaladanEchoDut(MultiCoreDut):
         self.wait_ready()
 
     def wait_ready(self) -> None:
-        if self.iokernel_instance is None:
+        if (self.iokernel_instance is None
+                or self.synthetic_instance is None):
             raise RuntimeError("Program did not start")
         if self.iokernel_instance.exit_status_ready():
             raise RuntimeError("Iokernel terminated before experiment")
         if self.synthetic_instance.exit_status_ready():
-            raise RuntimeError("Synthetic app terminated before experiment")
+            raise RuntimeError("loadgen terminated before experiment")
 
     def stop(self) -> None:
+        if self._keep_alive:
+            # Sweep in progress: keep iokerneld + loadgen running. The real
+            # teardown happens once CaladanLatencyExperiment.run() clears the
+            # flag and calls stop() from its finally.
+            return
+
         if (self.synthetic_instance is None
                 and self.iokernel_instance is None
                 and self.batch_instance is None):
             return
 
         if self.batch_instance is not None:
-            print("Stopping batch app")
-            self.batch_instance.send(b"\x03")
+            self.batch_instance.send(b"\x03")  # Ctrl+C.
             self.batch_instance.watch(
                 stdout=self.batch_log_file, stderr=self.batch_log_file,
             )
             self.batch_instance = None
-            if (self.batch_log_dir is not None
-                    and hasattr(self.batch_log_file, "close")):
-                self.batch_log_file.close()
-                self.batch_log_file = False
 
         if self.synthetic_instance is not None:
-            print("Stopping synthetic app")
-            self.synthetic_instance.send(b"\x03")
+            self.synthetic_instance.send(b"\x03")  # Ctrl+C.
             self.synthetic_instance.watch(
-                stdout=self.runtime_log_file, stderr=self.runtime_log_file,
+                stdout=self.log_file, stderr=self.log_file,
             )
             self.synthetic_instance = None
 
         if self.iokernel_instance is not None:
-            print("Stopping iokernel")
-            self.iokernel_instance.send(b"\x03")
+            self.iokernel_instance.send(b"\x03")  # Ctrl+C.
             self.iokernel_instance.watch(
-                stdout=self.iokernel_log_file, stderr=self.iokernel_log_file,
+                stdout=self.log_file, stderr=self.log_file,
             )
             self.iokernel_instance = None
 
@@ -256,572 +295,277 @@ class CaladanEchoDut(MultiCoreDut):
 
 
 # ---------------------------------------------------------------------------
-# Batch-throughput post-processing helpers
+# Attach-only loaders (no bitstream, no JTAG, no sw_setup).
 # ---------------------------------------------------------------------------
 
-def _parse_batch_log(path: Path) -> list[int]:
-    """Read one per-phase stress log and return cumulative ops samples.
+async def load_dut_host_attach(
+    dut_log_file: TextIO, config: dict[str, Any]
+) -> Union[LocalHost, RemoteHost]:
+    """Open a shell on the already-running Caladan DUT (no NIC load).
 
-    Caladan's `logk` (base/log.c) prefixes every `log_info` line with
-    `[<runtime>] CPU NN| <level> ` -- the prefix ends with "> " after the
-    severity digit. We strip everything up to the last "> " and parse the
-    payload as a single integer (cumulative ops total since stress started).
-    Lines without numeric payload (the framework's `command: ...` header,
-    stderr, runtime init messages) are skipped.
-
-    The 1-second cadence (`rt::Sleep(rt::kSeconds)` in stress.cc) is implicit:
-    samples[i+1] - samples[i] is the ops-per-second rate over interval i.
+    Caladan's iokernel binds the DUT NIC itself, so -- unlike Hermes -- there
+    is no Ensō NIC to attach. We only need an SSH connection to launch
+    iokernel + loadgen. Reused across all six experiments.
     """
-    samples: list[int] = []
-    if not path.exists():
-        return samples
-    with open(path) as f:
-        for line in f:
-            idx = line.rfind("> ")
-            payload = line[idx + 2:] if idx >= 0 else line
-            tokens = payload.strip().split()
-            if not tokens:
-                continue
-            try:
-                samples.append(int(tokens[0]))
-            except ValueError:
-                continue
-    return samples
+    with console.status("Connecting to Caladan DUT (no load)"):
+        dut_host = get_host_from_hostname(config["hosts"]["dut"])
+    console.log("[green]Connected to Caladan DUT")
+    return dut_host
 
 
-BATCH_STATS_HEADER = (
-    "phase_idx,load,batch_avg,batch_dip_avg,batch_min,batch_max,"
-    "dip_secs,total_secs\n"
-)
+class WindowedEnsoGen(EnsoGen):
+    """EnsoGen that records the wall-clock window of each *measurement* transmit,
+    keyed by offered load.
 
-
-def _phase_stats(path: Path) -> dict:
-    """Compute per-phase batch stats from one stress log.
-
-    Stress emits one cumulative-ops integer per second. The 1-second cadence
-    is implicit, so per-interval ops/sec = `samples[i+1] - samples[i]`. While
-    LC measurement is inactive, BE saturates the cores; once ensogen begins
-    transmitting, iokernel reallocates cores away from BE and BE's rate drops.
-    This shows up as a clear dip in per-interval rate. We detect it: any
-    interval whose rate falls below the midpoint of [min, max] is "in dip".
-    `dip_avg` is the cumulative-counter difference across the contiguous dip
-    span divided by the number of in-dip intervals (= seconds). Falls back to
-    NaN when no dip is detectable; min, max, avg are still populated when at
-    least 2 samples exist.
-
-    Returns: {avg, dip_avg, min, max, dip_secs, total_secs}.
+    The engine calls ``start(load, nb_pkts, distribution=<dist>)`` for the
+    measured run and ``start(load, nb_pkts)`` (distribution="") for warmup. We
+    stamp only the measured windows so a colocated best-effort antagonist's
+    per-second throughput can be attributed to each load point.
     """
-    out = {
-        "avg": float("nan"),
-        "dip_avg": float("nan"),
-        "min": float("nan"),
-        "max": float("nan"),
-        "dip_secs": 0,
-        "total_secs": 0,
-    }
-    samples = _parse_batch_log(path)
-    if len(samples) < 2:
-        return out
 
-    out["total_secs"] = len(samples) - 1
-    out["avg"] = (samples[-1] - samples[0]) / out["total_secs"]
-
-    # Per-interval ops/sec (cadence = 1s, so cumulative diff IS the rate).
-    rates = [samples[i + 1] - samples[i] for i in range(len(samples) - 1)]
-    if not rates:
-        return out
-
-    out["min"] = min(rates)
-    out["max"] = max(rates)
-
-    if (len(rates) < 3 or out["max"] <= 0
-            or (out["max"] - out["min"]) < 0.05 * out["max"]):
-        return out  # no clear dip
-
-    threshold = (out["min"] + out["max"]) / 2.0
-    dip_indices = [i for i, r in enumerate(rates) if r < threshold]
-    if len(dip_indices) < 2:
-        return out
-
-    dip_n = dip_indices[-1] + 1 - dip_indices[0]
-    if dip_n > 0:
-        dip_start = samples[dip_indices[0]]
-        dip_end = samples[dip_indices[-1] + 1]
-        out["dip_avg"] = (dip_end - dip_start) / dip_n
-        out["dip_secs"] = dip_n
-    return out
-
-
-def _write_batch_stats_csv(
-    throughput_csv_path: Path,
-    batch_csv_path: Path,
-    batch_log_dir: Path,
-    start_idx: int,
-    end_idx: int,
-) -> None:
-    """Write one row of batch stats per phase log in [start_idx, end_idx)
-    to a sibling *-batch.csv file. Reads load values from the corresponding
-    new rows in throughput_csv_path. Appends to batch_csv_path (creates with
-    header if absent).
-    """
-    n_new = end_idx - start_idx
-    if n_new <= 0:
-        return
-    if not throughput_csv_path.exists():
-        return
-
-    with open(throughput_csv_path) as f:
-        thr_lines = f.readlines()
-    if len(thr_lines) < 1 + n_new:
-        return  # parent didn't append the expected rows; bail
-
-    new_thr_rows = thr_lines[-n_new:]
-
-    if not batch_csv_path.exists():
-        with open(batch_csv_path, "w") as f:
-            f.write(BATCH_STATS_HEADER)
-
-    with open(batch_csv_path, "a") as f:
-        for offset, thr_row in enumerate(new_thr_rows):
-            phase_idx = start_idx + offset
-            cols = thr_row.rstrip("\n").split(",")
-            load = cols[7] if len(cols) > 7 else ""
-            log_path = batch_log_dir / f"batch_phase_{phase_idx:04d}.log"
-            s = _phase_stats(log_path)
-            print(
-                f"  {log_path.name}: avg={s['avg']:.1f}, "
-                f"dip_avg={s['dip_avg']:.1f}, "
-                f"min={s['min']:.1f}, max={s['max']:.1f} "
-                f"({s['dip_secs']:.1f}s dip / {s['total_secs']:.1f}s total)"
-            )
-            f.write(
-                f"{phase_idx},{load},{s['avg']},{s['dip_avg']},"
-                f"{s['min']},{s['max']},{s['dip_secs']},{s['total_secs']}\n"
-            )
-
-
-# ---------------------------------------------------------------------------
-# Caladan Latency Experiment
-# ---------------------------------------------------------------------------
-
-class CaladanLatencyExperiment(LatencyExperiment):
-    THROUGHPUT_HEADER = (
-        "pkt_size,nb_cores,queues_per_uthread,cpu_clock,ddio_ways,"
-        "nb_uthreads,nb_apps,load,throughput\n"
-    )
-
-    def __init__(self, *args, dry_run: bool = False,
-                 service_times_us: Optional[list[float]] = None,
-                 pktgen_cycles: int = 0,
-                 batch_log_dir: Optional[Path] = None, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.dry_run = dry_run
-        self.service_times_us = service_times_us or [0]
-        self.pktgen_cycles = pktgen_cycles
-        self.batch_log_dir = batch_log_dir
+        self.measurement_windows: list = []   # [(load, w_start, w_stop)]
+        self._cur = None
 
-    def run(self, step_progress, current_iter: int) -> None:
-        if self.dry_run:
-            self._dry_run()
-            return
+    def reset_windows(self) -> None:
+        self.measurement_windows = []
+        self._cur = None
 
-        og_base = self.base_save_name
-        self.pktgen.cycles = self.pktgen_cycles
-        for st_us in self.service_times_us:
-            self.pktgen.mean_service_us = st_us if st_us > 0 else 0
+    def start(self, throughput, nb_pkts, distribution="", **kwargs) -> None:
+        # Warmup passes distribution="" (Dut.warmup); the measured run passes it.
+        self._cur = (throughput, time.time()) if distribution != "" else None
+        super().start(throughput, nb_pkts, distribution=distribution, **kwargs)
 
-            if st_us > 0:
-                self.base_save_name = og_base.with_stem(
-                    f"{og_base.stem}_{st_us}us")
-            else:
-                self.base_save_name = og_base
-
-            # Ensure throughput CSV exists for this service time.
-            if not self.base_save_name.exists():
-                with open(self.base_save_name, "w") as f:
-                    f.write(self.THROUGHPUT_HEADER)
-
-            phase_start_idx = getattr(self.dut, "batch_phase_idx", 0)
-            super().run(step_progress, current_iter)
-            phase_end_idx = getattr(self.dut, "batch_phase_idx", 0)
-
-            if (self.batch_log_dir is not None
-                    and phase_end_idx > phase_start_idx):
-                batch_csv_path = self.base_save_name.with_name(
-                    self.base_save_name.stem + "-batch"
-                    + self.base_save_name.suffix)
-                _write_batch_stats_csv(
-                    self.base_save_name,
-                    batch_csv_path,
-                    self.batch_log_dir,
-                    phase_start_idx,
-                    phase_end_idx,
-                )
-
-        self.base_save_name = og_base
-        self.pktgen.cycles = 0
-
-    def _dry_run(self) -> None:
-        import itertools
-
-        config = self.dut.config
-        dut = self.dut
-        enso_path = config["paths"]["pktgen_enso_path"]
-        pcie_addr = config["devices"]["enso_pktgen_pcie"]
-
-        console.rule("[bold]DUT commands")
-        dut_cmds = (
-            f"  1. sudo {dut.caladan_path}/iokerneld ias noht nobw"
-            f" nicpci 0000:17:00.0\n"
-            f"  2. sudo {dut.caladan_path}/apps/loadgen/target/release/loadgen"
-            f" 192.168.1.1:80 --config {dut.server_config}"
-            f" --mode spawner-server --transport udp"
-            f" --num-spawners {{nb_uthreads}} --fakework {dut.lc_fakework}"
-        )
-        if dut.batch_fakework is not None:
-            dut_cmds += (
-                f"\n  3. sudo {dut.caladan_path}/apps/bench/stress"
-                f" {dut.caladan_path}/antagonist.config"
-                f" 14 100000 {dut.batch_fakework}"
-            )
-        console.print(dut_cmds)
-
-        console.rule(f"[bold]Pktgen (dist={self.distribution}, "
-                     f"service_times={self.service_times_us}us)")
-        console.print(
-            f"  sudo {enso_path}/build/software/examples/ensogen"
-            f" {{pcap}} {{rate_num}} {{rate_den}}"
-            f" --count {{nb_pkts}} --save stats.csv"
-            f" --pcie-addr {pcie_addr}"
-            f" --timestamp-offset 50"
-            f" --distribution {self.distribution}"
-            f" --mean-service-us {{service_us}}"
-            f" --rtt --rtt-hist hist.csv"
-        )
-        if self.poisson:
-            console.print(" --poisson")
-
-        console.rule("[bold]Experiment sweep")
-        experiments = list(itertools.product(
-            self.service_times_us,
-            self.pkt_sizes, self.nb_cores, self.queues_per_uthread,
-            self.cpu_clocks, self.ddio_ways, self.nb_uthreads, self.nb_apps,
-        ))
-
-        for (st_us, pkt_size, cores, q_per_uthread, cpu_clock, ddio_way,
-             uthreads, apps) in experiments:
-            console.print(
-                f"\n  [bold]service={st_us}us cores={cores} uthreads={uthreads}"
-                f" apps={apps} q/ut={q_per_uthread} clock={cpu_clock}"
-                f" ddio={ddio_way}")
-
-            pkt_size = self.pktgen_args.get("pkt_size", pkt_size)
-            nb_src = self.pktgen_args.get("nb_src", 1)
-            if self.per_app:
-                nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread * uthreads)
-            else:
-                nb_dst = self.pktgen_args.get("nb_dst", q_per_uthread)
-
-            mean_pcap_size = pkt_size - 4  # minus FCS
-            for load in self.throughput_loads:
-                pps = load / ((pkt_size + 20) * 8)
-                rate_frac = throughput_to_rate_frac(load, mean_pcap_size)
-                nb_pkts = int(pps * self.target_duration)
-                console.print(
-                    f"    {load/1e9:.3f} Gbps  {pps:.0f} pps  "
-                    f"num/den={rate_frac.numerator}/{rate_frac.denominator}  "
-                    f"{nb_pkts} pkts  src={nb_src} dst={nb_dst}"
-                )
+    def wait_transmission_done(self) -> None:
+        try:
+            super().wait_transmission_done()
+        finally:
+            if self._cur is not None:
+                load, w_start = self._cur
+                self.measurement_windows.append((load, w_start, time.time()))
+                self._cur = None
 
 
-# ---------------------------------------------------------------------------
-# Caladan Burst Experiment
-# ---------------------------------------------------------------------------
-
-BURST_SCHEDULE = [
-    # (duration_sec, rate_pps)
-    (1, 100_000),
-    (1, 5_000_000),
-] * 5  # 10 intervals total
-
-
-class CaladanBurstExperiment(Experiment):
-    """Bursty workload experiment: alternating low/high rate intervals."""
-
-    def __init__(
-        self,
-        name: str,
-        base_save_name: Path,
-        dut: "CaladanEchoDut",
-        pktgen: Optional[EnsoGen],
-        pkt_size: int = 64,
-        nb_cores: int = 14,
-        nb_uthreads: int = 100,
-        service_time_us: float = 1,
-        schedule: list[tuple[int, int]] = BURST_SCHEDULE,
-        dry_run: bool = False,
-    ) -> None:
-        super().__init__(name, iterations=1)
-        self.base_save_name = base_save_name
-        self.dut = dut
-        self.pktgen = pktgen
-        self.pkt_size = pkt_size
-        self.nb_cores = nb_cores
-        self.nb_uthreads = nb_uthreads
-        self.service_time_us = service_time_us
-        self.schedule = schedule
-        self.dry_run = dry_run
-
-    def run(self, step_progress, current_iter: int) -> None:
-        if self.dry_run:
-            self._dry_run()
-            return
-
-        pkt_size = self.pkt_size
-        max_rate = max(rate for _, rate in self.schedule)
-
-        # Set service time.
-        self.pktgen.mean_service_us = self.service_time_us
-
-        # Generate pcap once at the max rate.
-        self.pktgen.set_params(pkt_size, 100, 100, max_rate)
-
-        # Start DUT (stays up across all intervals).
-        self.dut.start(self.nb_cores, self.nb_uthreads, 1, 1)
-        self.dut.wait_ready()
-
-        # Short warmup at low rate.
-        self.dut.warmup(self.pktgen, pkt_size, warmup_duration=3)
-
-        og_rtt_hist = self.pktgen.rtt_hist
-        self.pktgen.rtt_hist = True
-
-        task_id = step_progress.add_task(self.name, total=len(self.schedule))
-
-        for idx, (duration_sec, rate_pps) in enumerate(self.schedule):
-            throughput = rate_pps * (pkt_size + ETHERNET_OVERHEAD) * 8
-            nb_pkts = rate_pps * duration_sec
-            rate_kpps = rate_pps // 1000
-
-            step_progress.update(
-                task_id,
-                description=f"(interval {idx}: {rate_kpps}kpps)",
-            )
-
-            self.pktgen.clean_stats()
-            self.pktgen.start(
-                throughput, nb_pkts, distribution="constant",
-            )
-
-            try:
-                self.pktgen.wait_transmission_done()
-            except RuntimeError as e:
-                if e.args[0] != "Error running EnsōGen":
-                    raise
-                print(f"  interval {idx} ({rate_kpps}kpps): "
-                      f"DUT could not keep up, saving partial histogram")
-
-            # Download histogram for this interval.
-            stem = f"{self.base_save_name.stem}-interval{idx}_{rate_kpps}kpps"
-            save_path = self.base_save_name.with_stem(stem)
-            download_file(
-                self.pktgen.nic.host_name,
-                self.pktgen.hist_file,
-                str(save_path),
-                log_file=self.pktgen.log_file,
-            )
-            print(f"  Saved interval {idx} → {save_path.name}")
-
-            step_progress.update(task_id, advance=1)
-
-        self.dut.stop()
-        self.dut.wait_stop()
-        self.pktgen.rtt_hist = og_rtt_hist
-        step_progress.update(task_id, visible=False)
-
-    def _dry_run(self) -> None:
-        config = self.dut.config
-        enso_path = config["paths"]["pktgen_enso_path"]
-        pcie_addr = config["devices"]["enso_pktgen_pcie"]
-
-        console.rule(f"[bold]Burst Experiment: {self.name}")
-        console.print(
-            f"  service_time = {self.service_time_us}us"
-            f"  pkt_size = {self.pkt_size}"
-            f"  cores = {self.nb_cores}"
-            f"  uthreads = {self.nb_uthreads}"
-        )
-
-        console.rule("[bold]Burst schedule")
-        total_pkts = 0
-        for idx, (duration_sec, rate_pps) in enumerate(self.schedule):
-            throughput = rate_pps * (self.pkt_size + ETHERNET_OVERHEAD) * 8
-            nb_pkts = rate_pps * duration_sec
-            mean_pcap_size = self.pkt_size - 4
-            rate_frac = throughput_to_rate_frac(throughput, mean_pcap_size)
-            total_pkts += nb_pkts
-            console.print(
-                f"  interval {idx:2d}: {duration_sec}s @ "
-                f"{rate_pps/1e6:.1f}Mpps  "
-                f"({throughput/1e9:.3f} Gbps)  "
-                f"num/den={rate_frac.numerator}/{rate_frac.denominator}  "
-                f"{nb_pkts:,} pkts"
-            )
-        console.print(f"\n  Total: {total_pkts:,} packets")
-
-
-# ---------------------------------------------------------------------------
-# Pktgen loader (with Caladan-specific EnsoGen settings)
-# ---------------------------------------------------------------------------
-
-async def load_pktgen_caladan(
-    pktgen_log_file: TextIO,
-    load_bitstream: bool,
-    skip_config: bool,
-    fpga_id: str,
-    pcie_addr: str,
-    config: dict[str, Any],
-    skip_setup: bool = False,
+async def load_pktgen_attach(
+    pktgen_log_file: TextIO, config: dict[str, Any]
 ) -> EnsoGen:
-    with console.status("Loading Pktgen NIC (Caladan)"):
+    """Attach to an already-loaded pktgen NIC without touching JTAG or software."""
+    with console.status("Attaching to pktgen NIC (no load)"):
         pktgen_nic = EnsoNic(
-            fpga_id,
+            config["devices"]["enso_pktgen_fpga_id"],
             config["paths"]["pktgen_enso_path"],
             host_name=config["hosts"]["pktgen"],
             verbose=False,
             log_file=pktgen_log_file,
-            load_bitstream=load_bitstream,
-            skip_config=skip_config,
-            setup_sw=not skip_setup,
+            load_bitstream=False,
+            skip_config=True,
+            setup_sw=False,
         )
-
-        pktgen = EnsoGen(
+        # EnsōGen knobs that differ from Hermes for the Caladan setup. Caladan's
+        # server is 192.168.1.1, so dest IPs must be 192.168.1.<n> -- built by
+        # generate_synthetic_trace as ip(192, 168, dst_octet3, dst_start):
+        #   * dst_octet3=1 -> --dst-octet3 1 (3rd octet; Hermes leaves it at 0).
+        #   * dst_start=1  -> 4th-octet start of 1 (Hermes starts at .0).
+        #   * pcie_addr    -> --pcie-addr 0000:17:00.0 (Caladan pktgen NIC),
+        #     instead of Hermes' config["devices"]["enso_pktgen_pcie"] (65:00.0).
+        pktgen = WindowedEnsoGen(
             pktgen_nic,
-            pcie_addr=pcie_addr,
+            pcie_addr=CALADAN_PKTGEN_PCIE,
             log_file=pktgen_log_file,
-            timestamp_offset=50,
+            timestamp_offset=50,  # emits `--timestamp-offset 50`; without it the
+                                  # RTT return path breaks and RX stays 0 (matches
+                                  # the old OctetEnsoGen + the working manual cmd).
             dst_start=1,
+            dst_octet3=1,
         )
-
-    console.log("[green]Done loading Pktgen NIC")
+    console.log("[green]Attached to pktgen NIC")
     return pktgen
 
 
 # ---------------------------------------------------------------------------
-# Remote repo setup (skip Enso setup on DUT for Caladan)
+# The six "RTT vs. Load" experiments (mirrors hermes_experiment.py, using the
+# attach-only Caladan DUT / pktgen).
 # ---------------------------------------------------------------------------
 
-async def setup_remote_repos_caladan(
-    hostname_paths: dict[str, str],
-    hostname_logs: dict[str, TextIO],
-    config: dict[str, Any],
-) -> None:
-    """Run setup script only on pktgen (Caladan DUT does not need Enso setup)."""
+def _exp_base(data_dir: Path, filename: str, subdir: str = None) -> Path:
+    """Return an experiment's base_save_name, isolated in its own subfolder.
 
-    async def run_setup(hostname: str, path: str, log: TextIO) -> None:
-        if hostname == config["hosts"]["dut"]:
-            print("Skipping Enso setup for DUT (using Caladan)")
+    Every output file for an experiment is a sibling of base_save_name -- the
+    framework derives per-load histograms (`base.with_stem(...)`), the
+    throughput CSV, and the per-load stats files from it -- so nesting
+    base_save_name under `data_dir/<subdir>/` puts the whole experiment in one
+    folder. That keeps distinct experiments separated on disk and lets
+    `print_latencies.py <data_dir>` report each on its own. `subdir` defaults
+    to the filename stem.
+    """
+    out_dir = data_dir / (subdir or Path(filename).stem)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir / filename
+
+
+# ---------------------------------------------------------------------------
+# Best-effort antagonist throughput: parse `stress`'s per-second log and
+# attribute each sample to the load window it falls in.
+# ---------------------------------------------------------------------------
+
+BATCH_RATES_HEADER = (
+    "load,batch_avg,batch_dip_avg,batch_min,batch_max,dip_secs,total_secs\n"
+)
+
+# Matches a stress rate line, e.g. `[147.101670] CPU 02| <5> 31697013.861041`:
+# leading `[<offset_s>]`, then the Caladan `CPU NN| <lvl> ` prefix, then a bare
+# float payload anchored to end-of-line. Non-sample lines (banners, the
+# `command:` header, pre-clock lines) don't have a bare-float payload -> no match.
+_BATCH_LINE_RE = re.compile(
+    r"\[\s*(?P<offset>[\d.]+)\]\s+CPU\s+\d+\|\s+<\d+>\s+(?P<rate>[-+\d.eE]+)\s*$"
+)
+
+
+def _parse_batch_samples(log_path: Path) -> list:
+    """Return [(runtime_offset_s, rate)] for each stress sample line.
+
+    The trailing float is the per-second rate; the leading `[...]` is a
+    runtime-relative (not wall-clock) timestamp in seconds.
+    """
+    samples: list = []
+    if not log_path.exists():
+        return samples
+    with open(log_path) as f:
+        for line in f:
+            m = _BATCH_LINE_RE.search(line)
+            if m:
+                samples.append(
+                    (float(m.group("offset")), float(m.group("rate"))))
+    return samples
+
+
+def _write_batch_rates_csv(log_path: Path, windows: list, t0: float,
+                           out_csv: Path, quiet: bool = False) -> None:
+    """Write one batch-throughput row per measured load.
+
+    ``windows`` is ``[(load, w_start, w_stop)]`` in wall-clock seconds (from the
+    pktgen); ``t0`` is the wall-clock time the antagonist started, so a sample's
+    wall-clock time is ``t0 + offset``. Within a measurement window the LC is
+    active throughout, so the mean of the in-window samples is the under-load BE
+    rate; it is written to ``batch_dip_avg`` (what ``print_latencies.py`` reads).
+    """
+    samples = _parse_batch_samples(log_path)
+    with open(out_csv, "w") as f:
+        f.write(BATCH_RATES_HEADER)
+        for load, w_start, w_stop in windows:
+            rates = [r for (o, r) in samples if w_start <= t0 + o <= w_stop]
+            if rates:
+                avg, lo, hi, n = (sum(rates) / len(rates), min(rates),
+                                  max(rates), len(rates))
+            else:
+                avg = lo = hi = float("nan")
+                n = 0
+            f.write(f"{load},{avg},{avg},{lo},{hi},{n},{n}\n")
+    if not quiet:
+        print(f"Wrote batch rates for {len(windows)} load(s) to {out_csv}")
+
+
+class CaladanLatencyExperiment(LatencyExperiment):
+    """Caladan-specific RTT-vs-load experiment.
+
+    Reuses the generic engine (HermesLatencyExperiment) but pins the pktgen
+    destination count to ONE. Caladan's loadgen is a single spawner server on
+    one IP (192.168.1.1:80), whereas the base run() carries the Hermes/Enso
+    assumption that each uthread is its own destination queue
+    (``nb_dst = queues_per_uthread * nb_uthreads``). Leaving that default in
+    place makes generate_synthetic_trace spread packets across
+    192.168.1.1..N -- only .1 is answered, the rest are black-holed, and RX
+    collapses. Forcing ``nb_src=nb_dst=1`` here bakes the single-destination
+    semantics into the experiment so a stray ``nb_uthreads > 1`` can't silently
+    reintroduce the flood.
+    """
+
+    def __init__(self, *args: Any, pktgen_args: Optional[dict] = None,
+                 **kwargs: Any) -> None:
+        # Our values win over any caller-supplied ones: Caladan is always 1 dst.
+        pktgen_args = {**(pktgen_args or {}), "nb_src": 1, "nb_dst": 1}
+        super().__init__(*args, pktgen_args=pktgen_args, **kwargs)
+        # Best-effort antagonist is enabled iff the DUT carries a batch_fakework.
+        # Its per-second throughput log lives next to the histograms as
+        # <base>-batch.log; open it and hand the handle to the DUT (start()
+        # writes stress's output there; run()'s finally parses it).
+        self.batch_log_path = None
+        if getattr(self.dut, "batch_fakework", None):
+            base = self.base_save_name
+            self.batch_log_path = base.with_name(base.stem + "-batch.log")
+            self.dut.batch_log_file = open(
+                self.batch_log_path, "w", buffering=1)
+
+    def run(self, step_progress, current_iter: int) -> None:
+        """Keep iokerneld + loadgen persistent across the whole load sweep.
+
+        The generic engine starts/stops the DUT per load point; here we hold it
+        up for the entire sweep (mirroring the Caladan client driving a single
+        persistent spawner-server) and tear it down exactly once at the end --
+        including on saturation-break, exceptions, or Ctrl+C.
+        """
+        self.pktgen.reset_windows()   # fresh per-load measurement windows
+        self.dut._keep_alive = True   # per-load dut.start()/stop() become no-ops
+        try:
+            super().run(step_progress, current_iter)
+        finally:
+            self.dut._keep_alive = False
+            self.dut.stop()           # single real teardown (drains batch.log)
+            self._write_batch_rates()
+
+    def _write_batch_rates(self, quiet: bool = False) -> None:
+        """Attribute the antagonist's per-second samples to each load's
+        measurement window and write ``<base>-batch_rates.csv``. No-op unless a
+        batch antagonist ran.
+
+        The base engine's ``run()`` calls this after every load (``quiet=True``)
+        and once at the end (``quiet=False``); ``quiet`` suppresses the per-load
+        "Wrote batch rates" line so it doesn't spam the progress display."""
+        if self.batch_log_path is None or self.dut._stress_t0 is None:
             return
-
-        host = get_host_from_hostname(hostname)
-        host_setup = host.run_command(
-            f"{path}/enso/setup.sh", source_bashrc=True,
-        )
-        host_setup.watch(stdout=log, stderr=log)
-        if host_setup.recv_exit_status() != 0:
-            raise RuntimeError(f"{hostname} setup failed.")
-        del host
-
-    setup_tasks = []
-    for hostname, path in hostname_paths.items():
-        setup_tasks.append(asyncio.create_task(
-            run_setup(hostname, path, hostname_logs[hostname]),
-        ))
-
-    for task in setup_tasks:
-        await task
+        if self.dut.batch_log_file:
+            self.dut.batch_log_file.flush()
+        base = self.base_save_name
+        out_csv = base.with_name(base.stem + "-batch_rates" + base.suffix)
+        _write_batch_rates_csv(
+            self.batch_log_path, self.pktgen.measurement_windows,
+            self.dut._stress_t0, out_csv, quiet=quiet)
 
 
-async def set_remote_repos_caladan(
+async def build_rtt_experiments(
+    data_dir: Path,
     dut_log_file: TextIO,
     pktgen_log_file: TextIO,
     config: dict[str, Any],
-):
-    with console.status("Setting up remote repos..."):
-        hostname_paths = {
-            config["hosts"]["dut"]: config["paths"]["dut_path"],
-            config["hosts"]["pktgen"]: config["paths"]["pktgen_path"],
-        }
-        hostname_logs = {
-            config["hosts"]["dut"]: dut_log_file,
-            config["hosts"]["pktgen"]: pktgen_log_file,
-        }
-        await update_remote_repos(hostname_paths, hostname_logs)
-        await setup_remote_repos_caladan(
-            hostname_paths, hostname_logs, config)
+) -> list:
+    dut_host = await load_dut_host_attach(dut_log_file, config)
+    pktgen = await load_pktgen_attach(pktgen_log_file, config)
 
-
-# ---------------------------------------------------------------------------
-# Experiment definitions
-# ---------------------------------------------------------------------------
-
-async def caladan_experiments(
-    data_dir: Path,
-    load_bitstream: bool,
-    iterations: int,
-    iokern_log_file: TextIO,
-    runtime_log_file: TextIO,
-    pktgen_log_file: TextIO,
-    config: dict[str, Any],
-    skip_pktgen_setup: bool = False,
-    dry_run: bool = False,
-) -> list[Experiment]:
-    skip_config = not load_bitstream or skip_pktgen_setup
-
-    if not dry_run:
-        iokernel_host = get_host_from_hostname(config["hosts"]["dut"])
-        synthetic_host = get_host_from_hostname(config["hosts"]["dut"])
-
-        load_pktgen_task = asyncio.create_task(
-            load_pktgen_caladan(
-                pktgen_log_file,
-                load_bitstream=not skip_pktgen_setup and load_bitstream,
-                skip_config=skip_config,
-                fpga_id=config["devices"]["enso_pktgen_fpga_id"],
-                pcie_addr=config["devices"]["enso_pktgen_pcie"],
-                config=config,
-                skip_setup=skip_pktgen_setup,
-            )
+    def _dut(batch_fakework: Optional[str] = None) -> CaladanEchoDut:
+        # A fresh DUT wrapper per experiment (mirrors hermes_experiment.py),
+        # all sharing the one attach-only SSH connection. Pass batch_fakework to
+        # colocate a best-effort `stress` antagonist (like Hermes' batch_work);
+        # the experiment then opens its own <base>-batch.log and attaches it to
+        # this DUT (in CaladanLatencyExperiment.__init__).
+        return CaladanEchoDut(
+            dut_host,
+            config["devices"]["caladan_dut_pcie"],
+            config=config,
+            log_file=dut_log_file,
+            batch_fakework=batch_fakework,
         )
 
-        pktgen = await load_pktgen_task
-        print("Done loading pktgen.")
-    else:
-        iokernel_host = None
-        synthetic_host = None
-        pktgen = None
-
-    distributions = ["constant", "exponential", "bimodal"]
-    experiments: list[Experiment] = []
-
-    for dist in distributions:
-        # Nop worker, varying avg service time (TODO: exponential impl incorrect)
-        experiments.append(CaladanLatencyExperiment(
-            f"Caladan RTT vs. Load: Nop ({dist.capitalize()})",
+    experiments = [
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Constant, Uniform)",
             iterations=1,
-            base_save_name=data_dir / Path(f"caladan_hist_{dist}.csv"),
-            dut=CaladanEchoDut(
-                iokernel_host=iokernel_host,
-                synthetic_host=synthetic_host,
-                pcie_device_addr=config["devices"]["caladan_dut_pcie"],
-                config=config,
-                iokernel_log=iokern_log_file,
-                synthetic_log=runtime_log_file,
-            ),
+            base_save_name=_exp_base(data_dir, "caladan_hist_constant_uniform.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[14],
-            nb_uthreads=[100],
+            nb_uthreads=[1],
             nb_apps=[1],
             queues_per_uthread=[1],
             cpu_clocks=[max_clock],
@@ -829,30 +573,17 @@ async def caladan_experiments(
             throughput_loads=caladan_loads,
             always_save=True,
             per_app=True,
-            pktgen_args={"nb_src": 100, "nb_dst": 100},
-            distribution=dist,
-            dry_run=dry_run,
-            service_times_us=caladan_service_times_us,
-        ))
-
-        # StridedMem worker experiment (same loads, --cycles 1180 on pktgen).
-        experiments.append(CaladanLatencyExperiment(
-            f"Caladan RTT vs. Load: StridedMem ({dist.capitalize()})",
+            distribution="constant",
+        ),
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Constant, Poisson)",
             iterations=1,
-            base_save_name=data_dir / Path(f"caladan_hist_stridedmem_{dist}.csv"),
-            dut=CaladanEchoDut(
-                iokernel_host=iokernel_host,
-                synthetic_host=synthetic_host,
-                pcie_device_addr=config["devices"]["caladan_dut_pcie"],
-                config=config,
-                iokernel_log=iokern_log_file,
-                synthetic_log=runtime_log_file,
-                lc_fakework="stridedmem:1024:7",
-            ),
+            base_save_name=_exp_base(data_dir, "caladan_hist_constant_poisson.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
             pktgen=pktgen,
             pkt_sizes=[64],
             nb_cores=[14],
-            nb_uthreads=[100],
+            nb_uthreads=[1],
             nb_apps=[1],
             queues_per_uthread=[1],
             cpu_clocks=[max_clock],
@@ -860,177 +591,120 @@ async def caladan_experiments(
             throughput_loads=caladan_loads,
             always_save=True,
             per_app=True,
-            pktgen_args={"nb_src": 100, "nb_dst": 100},
-            distribution=dist,
-            dry_run=dry_run,
-            pktgen_cycles=1180,
-        ))
-
-        # Poisson packet arrival
-        # Fakework: LC = nop
-        experiments.append(CaladanLatencyExperiment(
-            f"Caladan RTT vs. Load: Nop ({dist.capitalize()}, Poisson)",
-            iterations=1,
-            base_save_name=data_dir / Path(f"caladan_hist_poisson_{dist}.csv"),
-            dut=CaladanEchoDut(
-                iokernel_host=iokernel_host,
-                synthetic_host=synthetic_host,
-                pcie_device_addr=config["devices"]["caladan_dut_pcie"],
-                config=config,
-                iokernel_log=iokern_log_file,
-                synthetic_log=runtime_log_file,
-            ),
-            pktgen=pktgen,
-            pkt_sizes=[64],
-            nb_cores=[14],
-            nb_uthreads=[100],
-            nb_apps=[1],
-            queues_per_uthread=[1],
-            cpu_clocks=[max_clock],
-            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-            throughput_loads=caladan_loads,
-            always_save=True,
-            per_app=True,
-            pktgen_args={"nb_src": 100, "nb_dst": 100},
-            distribution=dist,
             poisson=True,
-            dry_run=dry_run,
-            service_times_us=[10],
-        ))
-
-
-    # LC + BE batch antagonist 
-    # Fakework: LC = nop (constant 10us), BE = sqrt on apps/bench/stress
-    batch_log_dir = data_dir / f"batch_logs_constant"
-    if not dry_run:
-        batch_log_dir.mkdir(parents=True, exist_ok=True)
-    experiments.append(CaladanLatencyExperiment(
-        f"Caladan RTT vs. Load + Batch: Nop/Sqrt (Constant)",
-        iterations=1,
-        base_save_name=data_dir / Path(f"caladan_hist_batch_constant.csv"),
-        dut=CaladanEchoDut(
-            iokernel_host=iokernel_host,
-            synthetic_host=synthetic_host,
-            pcie_device_addr=config["devices"]["caladan_dut_pcie"],
-            config=config,
-            iokernel_log=iokern_log_file,
-            synthetic_log=runtime_log_file,
-            batch_fakework="sqrt",
-            batch_log_dir=batch_log_dir,
+            distribution="constant",
         ),
-        pktgen=pktgen,
-        pkt_sizes=[64],
-        nb_cores=[14],
-        nb_uthreads=[100],
-        nb_apps=[1],
-        queues_per_uthread=[1],
-        cpu_clocks=[max_clock],
-        ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
-        throughput_loads=caladan_loads,
-        always_save=True,
-        per_app=True,
-        pktgen_args={"nb_src": 100, "nb_dst": 100},
-        distribution="constant",
-        dry_run=dry_run,
-        service_times_us=[10],
-        batch_log_dir=batch_log_dir,
-    ))
-
-    # Burst resilience experiment.
-    experiments.append(CaladanBurstExperiment(
-        "Caladan Burst Resilience (1us service)",
-        base_save_name=data_dir / Path("caladan_burst.csv"),
-        dut=CaladanEchoDut(
-            iokernel_host=iokernel_host,
-            synthetic_host=synthetic_host,
-            pcie_device_addr=config["devices"]["caladan_dut_pcie"],
-            config=config,
-            iokernel_log=iokern_log_file,
-            synthetic_log=runtime_log_file,
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Exponential, Uniform)",
+            iterations=1,
+            base_save_name=_exp_base(data_dir, "caladan_hist_exponential_uniform.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[14],
+            nb_uthreads=[1],
+            nb_apps=[1],
+            queues_per_uthread=[1],
+            cpu_clocks=[max_clock],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            throughput_loads=caladan_loads,
+            always_save=True,
+            per_app=True,
+            distribution="exponential",
         ),
-        pktgen=pktgen,
-        dry_run=dry_run,
-    ))
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Exponential, Poisson)",
+            iterations=1,
+            base_save_name=_exp_base(data_dir, "caladan_hist_exponential_poisson.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[14],
+            nb_uthreads=[1],
+            nb_apps=[1],
+            queues_per_uthread=[1],
+            cpu_clocks=[max_clock],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            throughput_loads=caladan_loads,
+            always_save=True,
+            per_app=True,
+            distribution="exponential",
+            poisson=True,
+        ),
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Bimodal, Uniform)",
+            iterations=1,
+            base_save_name=_exp_base(data_dir, "caladan_hist_bimodal_uniform.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[14],
+            nb_uthreads=[1],
+            nb_apps=[1],
+            queues_per_uthread=[1],
+            cpu_clocks=[max_clock],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            throughput_loads=caladan_loads,
+            always_save=True,
+            per_app=True,
+            distribution="bimodal",
+        ),
+        CaladanLatencyExperiment(
+            "Caladan RTT vs. Load (Bimodal, Poisson)",
+            iterations=1,
+            base_save_name=_exp_base(data_dir, "caladan_hist_bimodal_poisson.csv"),
+            dut=_dut(batch_fakework=BATCH_FAKEWORK),
+            pktgen=pktgen,
+            pkt_sizes=[64],
+            nb_cores=[14],
+            nb_uthreads=[1],
+            nb_apps=[1],
+            queues_per_uthread=[1],
+            cpu_clocks=[max_clock],
+            ddio_ways=[config["extra"]["default_nb_ddio_ways"]],
+            throughput_loads=caladan_loads,
+            always_save=True,
+            per_app=True,
+            distribution="bimodal",
+            poisson=True,
+        ),
+    ]
 
     return experiments
 
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
 @click.command()
 @click.argument("data_dir")
 @click.option(
-    "--load-bitstream/--no-load-bitstream",
-    default=True, show_default=False,
-    help="Enable/Disable FPGA bitstream reload.",
-)
-@click.option(
-    "--filter", "-f", multiple=True,
-    help="Filter experiments by name. Multiple filters are treated as OR.",
-)
-@click.option(
-    "--iters", "-i", type=int, default=1, show_default=True,
-    help="Number of iterations to run each experiment.",
-)
-@click.option(
-    "--config-file", "-c",
+    "--config-file",
+    "-c",
     type=click.Path(exists=True),
-    default="experiment_config.toml", show_default=True,
+    default="experiment_config.toml",
+    show_default=True,
     help="Path to config file.",
 )
 @click.option(
-    "--sync/--no-sync", default=False, show_default=True,
-    help="Enable/Disable remote repos sync.",
+    "--filter",
+    "-f",
+    multiple=True,
+    help="Filter experiments by name. Multiple filters are treated as OR.",
 )
-@click.option(
-    "--skip-pktgen-setup", is_flag=True, default=True, show_default=True,
-    help="Skip bitstream loading, JTAG config, and sw_setup on pktgen.",
-)
-@click.option(
-    "--dry-run", is_flag=True, default=False, show_default=True,
-    help="Print commands that would be run without executing them.",
-)
-def main(
-    data_dir,
-    load_bitstream,
-    filter,
-    iters,
-    config_file,
-    sync,
-    skip_pktgen_setup,
-    dry_run,
-):
+def main(data_dir, config_file, filter):
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
 
     config = set_constants(config_file)
 
-    dut_log_file = open(config["logs"]["dut_log"], "a") if not dry_run else None
-    pktgen_log_file = open(config["logs"]["pktgen_log"], "a") if not dry_run else None
-    iokernel_log_file = open("iokernel.log", "w") if not dry_run else None
-    runtime_log_file = open("runtime.log", "w") if not dry_run else None
+    dut_log_file = open(config["logs"]["dut_log"], "a")
+    pktgen_log_file = open(config["logs"]["pktgen_log"], "a")
 
-    if sync and not dry_run:
-        asyncio.run(
-            set_remote_repos_caladan(dut_log_file, pktgen_log_file, config))
-        console.log("[green]Done setting up remote repos")
-    else:
-        console.log("[orange1]Skipping remote repos sync")
+    console.log(
+        "[orange1]Attach-only mode: no bitstream load, no JTAG, no sw_setup, "
+        "no remote sync."
+    )
 
     experiments = asyncio.run(
-        caladan_experiments(
-            data_dir,
-            load_bitstream,
-            iters,
-            iokernel_log_file,
-            runtime_log_file,
-            pktgen_log_file,
-            config,
-            skip_pktgen_setup=skip_pktgen_setup,
-            dry_run=dry_run,
-        )
+        build_rtt_experiments(data_dir, dut_log_file, pktgen_log_file, config)
     )
 
     exp_tracker = ExperimentTracker()

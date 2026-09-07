@@ -240,8 +240,7 @@ class Dut:
         pkt_size: int,
         max_throughput: int = 1_000_000_000,
         precision: int = 100_000_000,
-        warmup_duration: int = 10) -> int:
-        print(f"warmup_duration: {warmup_duration}")
+        warmup_duration: int = 5) -> int: 
         if warmup_duration > 0:
             pps = max_throughput / ((pkt_size + 20) * 8)
             nb_pkts = int(pps * warmup_duration)
@@ -391,7 +390,10 @@ class HermesEchoDut(MultiCoreDut):
         self.batch_work = batch_work
         if batch_work:
             self.batch_cmd = config["paths"]["dut_hermes_batch_cmd"]
-        
+        # Optional file capturing the batch app's per-second `BATCH_RATE` lines
+        # (set by HermesLatencyExperiment.run()). Falls back to log_file.
+        self.batch_log_file = None
+
         self.mpstat = mpstat
         if mpstat:
             self.mpstat_cmd = config["paths"]["dut_mpstat_cmd"]
@@ -428,7 +430,7 @@ class HermesEchoDut(MultiCoreDut):
         print("Ran shinkansen")
             
         for i in range(nb_apps):
-            echo_cmd = f"{self.cmd} {nb_cores} {nb_uthreads} {queues_per_uthread} {i}"
+            echo_cmd = f"{self.cmd} {nb_cores} {nb_uthreads} {queues_per_uthread} 0 {i}"
             print("Running echo: ", echo_cmd)
             sw_instance = self.nic.host.run_command(
                 echo_cmd,
@@ -448,12 +450,16 @@ class HermesEchoDut(MultiCoreDut):
             print("Ran echo")
             
         if (self.batch_work):
-            batch_cmd = f"{self.batch_cmd} {starting_core} {nb_cores} {nb_cores} {nb_apps}"
+            batch_cmd = f"{self.batch_cmd} {nb_cores} {nb_cores} {nb_apps}"
             print("running batch: ", batch_cmd)
+            # Route the batch `command:` phase marker to the batch log so the
+            # per-second BATCH_RATE lines can be split per load downstream.
+            batch_log = self.batch_log_file if self.batch_log_file is not None \
+                else self.log_file
             self.batch_instance = self.nic.host.run_command(
                 batch_cmd,
                 pty=True,
-                print_command=self.log_file,
+                print_command=batch_log,
             )
             
             self.batch_instance.watch(
@@ -515,8 +521,10 @@ class HermesEchoDut(MultiCoreDut):
             sw_instance.watch(stdout=self.log_file, stderr=self.log_file)
 
         if (self.batch_work):
+            batch_log = self.batch_log_file if self.batch_log_file is not None \
+                else self.log_file
             self.batch_instance.send(b"\x03")
-            self.batch_instance.watch(stdout=self.log_file, stderr=self.log_file)
+            self.batch_instance.watch(stdout=batch_log, stderr=batch_log)
         
         if self.notif_per_pkt:
             self.nic.disable_desc_per_pkt()
@@ -681,18 +689,140 @@ class HermesThroughputExperiment(Experiment):
 
         step_progress.update(task_id, visible=False)
 
-class LatencyExperiment(Experiment):
+# ---------------------------------------------------------------------------
+# Batch-throughput post-processing (Caladan-style, adapted for Hermes).
+#
+# batch_work prints `BATCH_RATE <ops_per_sec>` roughly once per second. The
+# framework restarts batch per load and writes a `command:` marker each
+# dut.start(), so the batch log is a sequence of per-load phases. We split on
+# those markers, run dip detection per phase, and emit one row per phase to
+# <base>-batch_rates.csv. Phases are emitted in load order; correlate by index.
+# ---------------------------------------------------------------------------
+
+BATCH_STATS_HEADER = (
+    "phase_idx,batch_avg,batch_dip_avg,batch_min,batch_max,"
+    "dip_secs,total_secs\n"
+)
+
+
+def _split_batch_log_by_phase(path: Path) -> list[list[str]]:
+    """Split a batch log into per-phase chunks on `command: ` markers."""
+    if not path.exists():
+        return []
+    with open(path) as f:
+        text = f.read()
+    parts = text.split("command: ")
+    if len(parts) <= 1:
+        return []
+    # parts[0] is whatever preceded the first marker (usually empty). Drop it.
+    chunks: list[list[str]] = []
+    for p in parts[1:]:
+        chunk_text = "command: " + p
+        chunks.append(chunk_text.splitlines(keepends=True))
+    return chunks
+
+
+def _parse_phase_rates(chunk: list[str]) -> list[float]:
+    """Extract per-second batch rates from one phase chunk.
+
+    batch_work prints `BATCH_RATE <ops_per_sec>`; we match that tag (robust to
+    any pty/log prefix) and parse the first token after it. Lines without the
+    tag (the `command:` header, runtime banners) are skipped.
+    """
+    rates: list[float] = []
+    tag = "BATCH_RATE "
+    for line in chunk:
+        idx = line.rfind(tag)
+        if idx < 0:
+            continue
+        payload = line[idx + len(tag):].split()
+        if not payload:
+            continue
+        try:
+            rates.append(float(payload[0]))
+        except ValueError:
+            continue
+    return rates
+
+
+def _phase_stats(rates: list[float]) -> dict:
+    """Per-phase batch stats with dip detection.
+
+    While the LC load is inactive, batch saturates its cores; once ensogen
+    transmits, shinkansen harvests cores and batch throughput drops. Any sample
+    below the midpoint of [min, max] is "in dip"; dip_avg is the mean of those.
+    Falls back to NaN when no clear dip is detectable.
+    """
+    out = {
+        "avg": float("nan"),
+        "dip_avg": float("nan"),
+        "min": float("nan"),
+        "max": float("nan"),
+        "dip_secs": 0,
+        "total_secs": len(rates),
+    }
+    if not rates:
+        return out
+    out["avg"] = sum(rates) / len(rates)
+    out["min"] = min(rates)
+    out["max"] = max(rates)
+
+    if (len(rates) < 3 or out["max"] <= 0
+            or (out["max"] - out["min"]) < 0.05 * out["max"]):
+        return out  # no clear dip
+
+    threshold = (out["min"] + out["max"]) / 2.0
+    dip = [r for r in rates if r < threshold]
+    if len(dip) >= 2:
+        out["dip_avg"] = sum(dip) / len(dip)
+        out["dip_secs"] = len(dip)
+    return out
+
+
+def _write_batch_stats_csv(batch_log_path: Path, batch_csv_path: Path,
+                           quiet: bool = False) -> None:
+    """Split a batch log into per-load phases and write one stats row each.
+
+    quiet=True suppresses the per-phase/summary prints, for the incremental
+    per-load rewrites (which happen ~once per load)."""
+    chunks = _split_batch_log_by_phase(batch_log_path)
+    if not chunks:
+        if not quiet:
+            print(f"No batch phases found in {batch_log_path}")
+        return
+
+    with open(batch_csv_path, "w") as f:
+        f.write(BATCH_STATS_HEADER)
+        for phase_idx, chunk in enumerate(chunks):
+            rates = _parse_phase_rates(chunk)
+            s = _phase_stats(rates)
+            if not quiet:
+                print(
+                    f"  phase {phase_idx}: avg={s['avg']:.1f}, "
+                    f"dip_avg={s['dip_avg']:.1f}, "
+                    f"min={s['min']:.1f}, max={s['max']:.1f} "
+                    f"({s['dip_secs']}/{s['total_secs']} samples in dip)"
+                )
+            f.write(
+                f"{phase_idx},{s['avg']},{s['dip_avg']},"
+                f"{s['min']},{s['max']},{s['dip_secs']},{s['total_secs']}\n"
+            )
+    if not quiet:
+        print(f"Wrote {len(chunks)} phase row(s) to {batch_csv_path}")
+
+
+class HermesLatencyExperiment(Experiment):
     def __init__(
         self,
         name: str,
         iterations: int,
         base_save_name: Path,
-        dut: MultiCoreDut,
+        dut: HermesEchoDut,
         pktgen: EnsoGen,
         pkt_sizes: list[int],
         nb_cores: list[int],
         nb_uthreads: list[int],
-        nb_apps: list[int],
+        nb_apps:list[int],
         queues_per_uthread: list[int],
         cpu_clocks: list[int],
         ddio_ways: list[int],
@@ -703,9 +833,11 @@ class LatencyExperiment(Experiment):
         per_app: bool = False,
         pktgen_args: Optional[dict[str, int]] = None,
         distribution: str = "",
+        batch_log_path: Optional[Path] = None,
     ) -> None:
         super().__init__(name, iterations)
         self.base_save_name = base_save_name
+        self.batch_log_path = batch_log_path
         self.pktgen = pktgen
         self.pkt_sizes = pkt_sizes
         self.nb_cores = nb_cores
@@ -720,6 +852,7 @@ class LatencyExperiment(Experiment):
         self.target_duration = target_duration
         self.dut = dut
         self.per_app = per_app
+        self.iter_nb = 0
         self.always_save = always_save
         self.distribution = distribution
         self.poisson = poisson
@@ -732,7 +865,7 @@ class LatencyExperiment(Experiment):
         if not self.base_save_name.exists():
             with open(self.base_save_name, "w") as f:
                 f.write(throughput_header)
-
+    
     def _get_stem_save_file_name(
         self,
         pkt_size: int,
@@ -751,19 +884,18 @@ class LatencyExperiment(Experiment):
     def _add_base_save_name(self, stem):
         return self.base_save_name.with_stem(stem)
 
-    def _download_dut_files(self, stem):
-        """Download DUT-side files after a run. Override for extra downloads."""
-        hostname = self.dut.get_hostname()
-        stats_save = self._add_base_save_name(stem + "-stats")
-        download_file(
-            hostname, "stats.csv", str(stats_save),
-            log_file=self.pktgen.log_file,
-        )
-        iokernel_stats_save = self._add_base_save_name(stem + "-iokernel_stats")
-        download_file(
-            hostname, "iokernel_stats.csv", str(iokernel_stats_save),
-            log_file=self.pktgen.log_file,
-        )
+    def _write_batch_rates(self, quiet: bool = False) -> None:
+        """(Re)generate <base>-batch_rates.csv from the captured batch.log.
+
+        Idempotent -- safe to call after every load so the CSV survives an
+        interrupted run. No-op unless the batch antagonist is being logged."""
+        if (self.batch_log_path is None or not self.dut.batch_work
+                or self.dut.batch_log_file is None):
+            return
+        self.dut.batch_log_file.flush()
+        stem = self.base_save_name.stem + "-batch_rates"
+        _write_batch_stats_csv(
+            self.batch_log_path, self._add_base_save_name(stem), quiet=quiet)
 
     def run(self, step_progress: Progress, current_iter: int) -> None:
         experiments = list(
@@ -781,8 +913,14 @@ class LatencyExperiment(Experiment):
         task_total = len(experiments) * len(self.throughput_loads)
         task_id = step_progress.add_task(self.name, total=task_total)
 
-        for (pkt_size,
-             cores,
+        # Open a fresh batch log for this experiment so its phases (one per
+        # load) don't mix with a previous experiment's. Only meaningful when
+        # the batch antagonist runs.
+        if self.batch_log_path is not None and self.dut.batch_work:
+            self.dut.batch_log_file = open(self.batch_log_path, "w")
+
+        for (pkt_size, 
+             cores,  
              q_per_uthread,
              cpu_clock,
              ddio_way,
@@ -791,10 +929,14 @@ class LatencyExperiment(Experiment):
             for i, load in enumerate(self.throughput_loads):
                 stem = self._get_stem_save_file_name(pkt_size, cores, q_per_uthread, uthreads, apps, ddio_way, cpu_clock, load)
                 save_file_name = self._add_base_save_name(stem)
+                batch_stats_save_file_name = self._add_base_save_name(stem + "-batch_stats")
+                stats_save_file_name = self._add_base_save_name(stem + "-stats")
+                iokernel_stats_save_file_name = self._add_base_save_name(stem + "-iokernel_stats")
+                mpstats_save_file_name = self._add_base_save_name(stem + "-mpstats")
 
                 exp_str = (
-                    f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
-                    f"{ddio_way},{uthreads},{apps},{load}"
+                f"{pkt_size},{cores},{q_per_uthread},{cpu_clock},"
+                f"{ddio_way},{uthreads},{apps},{load}"
                 )
                 if save_file_name.exists():
                     console.log(f"[orange1]Skipping: {save_file_name}")
@@ -820,20 +962,23 @@ class LatencyExperiment(Experiment):
                 self.dut.set_cpu_clock(cpu_clock)
                 self.dut.start(cores, uthreads, apps, q_per_uthread)
                 self.dut.wait_ready()
+
+                # NOTE: warmup + run for 80% longer, drop 80%
                 self.dut.warmup(self.pktgen, pkt_size, load)
 
-                nb_pkts = int(pps * self.target_duration)
-
                 # Make sure RTT hist is enabled.
+
                 og_rtt_hist = self.pktgen.rtt_hist
                 self.pktgen.rtt_hist = True
 
+                drop_pct = 80
+                nb_pkts = int(pps * self.target_duration * (1 + drop_pct/100.0))
+                
                 self.pktgen.clean_stats()
 
-                self.pktgen.start(load, nb_pkts, distribution=self.distribution, poisson=self.poisson)
-
+                self.pktgen.start(load, nb_pkts, distribution = self.distribution, poisson=self.poisson, drop_pct=drop_pct)
+                
                 save_file = True
-
                 try:
                     self.pktgen.wait_transmission_done()
                 except RuntimeError as e:
@@ -848,6 +993,7 @@ class LatencyExperiment(Experiment):
 
                 # Restore previous configuration.
                 self.pktgen.rtt_hist = og_rtt_hist
+                # self.pktgen.stats_delay = og_stats_delay
 
                 # Do not save if error occurred in EnsōGen. This includes
                 # not receiving all packets back, which indicates that the DUT
@@ -863,25 +1009,62 @@ class LatencyExperiment(Experiment):
                         "unreliable."
                     )
                 print(f"Saved to: {save_file_name}")
-
+                
                 download_file(
                     self.pktgen.nic.host_name,
                     self.pktgen.hist_file,
                     str(save_file_name),
                     log_file=self.pktgen.log_file,
                 )
+                
+                # download_file(
+                #     self.dut.nic.host_name,
+                #     "mpstat.log",
+                #     str(mpstats_save_file_name),
+                #     log_file=self.dut.log_file,
+                # )
+                
+                # Only present when this experiment ran the batch antagonist;
+                # the batch runtime writes batch_stats.csv on Ctrl+C. Guarding
+                # avoids scp-ing a missing/stale file for batch_work=False runs.
+                if self.dut.batch_work:
+                    download_file(
+                        self.dut.nic.host_name,
+                        "batch_stats.csv",
+                        str(batch_stats_save_file_name),
+                        log_file=self.dut.log_file,
+                    )
 
-                self._download_dut_files(stem)
+                download_file(
+                    self.dut.get_hostname(),
+                    "stats.csv",
+                    str(stats_save_file_name),
+                    log_file=self.dut.log_file,
+                )
+
+                download_file(
+                    self.dut.get_hostname(),
+                    "iokernel_stats.csv",
+                    str(iokernel_stats_save_file_name),
+                    log_file=self.dut.log_file,
+                )
 
                 with open(self.base_save_name, "a") as f:
                     f.write(f"{exp_str},{self.pktgen.get_rx_throughput()}\n")
 
                 step_progress.update(task_id, advance=1)
 
+                # Rewrite the batch rates CSV after each load so it survives an
+                # interrupted run (idempotent; quiet to avoid progress spam).
+                self._write_batch_rates(quiet=True)
+
+        # Final verbose write (prints the per-phase summary), then close the log.
+        self._write_batch_rates(quiet=False)
+        if self.dut.batch_log_file is not None:
+            self.dut.batch_log_file.close()
+            self.dut.batch_log_file = None
+
         step_progress.update(task_id, visible=False)
-
-
-HermesLatencyExperiment = LatencyExperiment
 
 class MeasureDutExperiment(Experiment):
     def __init__(
@@ -1062,11 +1245,14 @@ max_clock = 3100000
 throughput_loads_gbps = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100]
 throughput_loads = [load * 1_000_000_000 for load in throughput_loads_gbps]
 
-hermes_loads_gbps = [0.134, 0.268, 0.537, 0.672, 0.746, 0.79, 0.814, 0.84, 0.896]
+hermes_loads_gbps = [0.134, 0.268, 0.537, 0.672, 0.746, 0.79, 0.814, 0.84, 0.86, 0.88, 0.896]
 hermes_loads = [load * 1_000_000_000 for load in hermes_loads_gbps]
 
 hermes_less_loads_gbps = [0.134, 0.268, 0.537, 0.6, 0.63, 0.672, 0.7, 0.74, 0.77, 0.8]
 hermes_less_loads = [load * 1_000_000_000 for load in hermes_less_loads_gbps]
+
+hermes_large_loads_gbps = [0.1, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5]
+hermes_large_loads = [load * 1_000_000_000 for load in hermes_large_loads_gbps]
 
 hermes_larger_loads_gbps = [1, 1.5, 2, 2.5, 3, 4, 5]
 hermes_larger_loads = [load * 1_000_000_000 for load in hermes_larger_loads_gbps]
@@ -1074,8 +1260,8 @@ hermes_larger_loads = [load * 1_000_000_000 for load in hermes_larger_loads_gbps
 hermes_small_gbps = [0.1, 0.134, 0.15, 0.175, 0.2, 0.225, 0.268, 0.35, 0.45, 0.537, 0.6, 0.672]
 hermes_small_loads = [load * 1_000_000_000 for load in hermes_small_gbps]
 
-hermes_large_loads_gbps = [5, 7.5, 10, 20, 30, 40, 50]
-hermes_large_loads = [load * 1_000_000_000 for load in hermes_large_loads_gbps]
+hermes_largest_loads_gbps = [5, 7.5, 10, 20, 30, 40, 50]
+hermes_largest_loads = [load * 1_000_000_000 for load in hermes_largest_loads_gbps]
 
 pkt_sizes = [64, 128, 256, 512, 1024, 1518]
 
@@ -1532,7 +1718,7 @@ async def hermes_experiments(
             base_save_name=data_dir / Path("enso_hist.csv"),
             dut=HermesEchoDut(
                 dut_nic,
-                config["devices"]["enso_dut_pcie"],
+            config["devices"]["enso_dut_pcie"],
                 config=config,
                 log_file=dut_log_file,
                 batch_work=True,
